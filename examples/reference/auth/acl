@@ -1,0 +1,23 @@
+# Who may publish and read which topic (mosquitto acl_file format).
+# The broker enforces this, not TrailTransfer: the worker cannot tell who
+# sent a command. Topics not listed here are denied.
+
+# The worker reads only its command topic and writes only its own topics
+# (health, including its Last Will, capabilities, and the job topics).
+user worker-01
+topic read trailtransfer/worker-01/commands
+topic write trailtransfer/worker-01/health
+topic write trailtransfer/worker-01/capabilities
+topic write trailtransfer/worker-01/jobs/#
+
+# The sender may send commands and read what the worker publishes.
+user sender
+topic write trailtransfer/worker-01/commands
+topic read trailtransfer/worker-01/health
+topic read trailtransfer/worker-01/capabilities
+topic read trailtransfer/worker-01/jobs/#
+
+# An observer may read results but cannot send commands.
+user observer
+topic read trailtransfer/worker-01/health
+topic read trailtransfer/worker-01/jobs/#

@@ -11,6 +11,8 @@
 # Demo input, mounted read-only at /data/input
 /upload_folder/*
 !/upload_folder/.gitkeep
+# Password file of examples/reference/auth, created locally
+/examples/reference/auth/passwd
 
 # Local secrets & config (ship only *.example)
 .env
