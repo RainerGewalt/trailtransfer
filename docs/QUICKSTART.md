@@ -88,6 +88,9 @@ key sealed a record; see [`EVIDENCE_MODEL.md`](EVIDENCE_MODEL.md) for what
 
 ## Next
 
+- End-to-end walkthrough on the published release, with a refused target, a
+  failed job, broker authentication and the limits:
+  [`how-to-trigger-rclone-transfers-using-mqtt.md`](how-to-trigger-rclone-transfers-using-mqtt.md)
 - Interfaces: [`MQTT_CONTRACT.md`](MQTT_CONTRACT.md) · schemas in [`../schemas/`](../schemas)
 - Policy: [`POLICY.md`](POLICY.md) · Security: [`SECURITY_POLICY.md`](SECURITY_POLICY.md)
 - Journal and its limits: [`EVIDENCE_MODEL.md`](EVIDENCE_MODEL.md) · Security model and known limits: [`../SECURITY.md`](../SECURITY.md)

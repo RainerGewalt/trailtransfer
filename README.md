@@ -148,6 +148,10 @@ whose `payload` carries `command_hash`, `policy_version`, `policy_hash` and
 > gated behind `allow_sync_delete` (default `false`) — to show what a policy
 > denial looks like.
 
+The walkthrough [How to trigger rclone transfers using MQTT](docs/how-to-trigger-rclone-transfers-using-mqtt.md)
+runs the published 0.1.4 images with Docker only and adds a refused target,
+a failed job, broker authentication with an ACL, and the limits.
+
 ## Example command
 
 ```json
