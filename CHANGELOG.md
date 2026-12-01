@@ -23,6 +23,31 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   canonical unsigned decimal strings without changing TrailTransfer's
   numeric output. A sequence can no longer wrap from `uint64` maximum to zero.
 
+### Documentation
+
+- `docs/how-to-trigger-rclone-transfers-using-mqtt.md`: an end-to-end
+  walkthrough on the published 0.1.4 images (Docker only), with an allowed
+  copy, a refused target, a failed job, a status query, journal
+  verification with an edited copy, broker authentication with an ACL,
+  the limits and reproduced troubleshooting cases.
+- `examples/reference/compose.release.yaml` pins the demo stack to the
+  0.1.4 images; `examples/reference/auth/` adds a password file and an ACL
+  for the demo broker (access control only, no encryption).
+- `SECURITY.md`: the demo ports are bound to 127.0.0.1, not to all
+  interfaces; the rclone version is named per image.
+- `docs/TESTING.md` and `scripts/first-use.sh`: the L3 step is never
+  skipped, as already implemented.
+- Wording: no "non-repudiable" in `internal/evidence/signing.go`, no
+  "audit-ready" in `legacy/rust/Cargo.toml`.
+
+### Tests
+
+- `make first-use` also sends a copy to a target outside `allowed_targets`
+  and checks that it is rejected and that no such bucket appears.
+- `make first-use` installs trail-evidence v0.2.3 instead of v0.2.1 for the
+  independent verification (L3). v0.2.1 is affected by GHSA-55rh-j682-vgvp
+  and reports an empty journal or a directory as `VALID`.
+
 ## [0.1.4] - 2026-11-24
 
 ### Security

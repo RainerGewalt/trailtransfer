@@ -2,7 +2,7 @@
 name = "trailtransfer"
 version = "0.1.0"
 edition = "2021"
-description = "MQTT-controlled rclone worker for audit-ready edge file transfers"
+description = "MQTT-controlled rclone worker for edge file transfers (legacy prototype)"
 
 [dependencies]
 serde = { version = "1.0.215", features = ["derive"] }

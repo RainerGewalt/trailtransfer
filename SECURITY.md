@@ -99,12 +99,14 @@ or a compromised sender can do.
 - Keep broker traffic on the host or a trusted segment, or tunnel it (see
   "No TLS to the broker").
 - Pin the rclone version you deploy. It is not reported in capabilities or
-  results; the container image ships rclone 1.68.
+  results; the published 0.1.4 image ships rclone 1.68.2, an image built from
+  `main` the version named in the `Dockerfile`.
 - Mount `/config` and the source data read-only and give the worker only the
   directories its policy names.
 - The Docker Compose demo is for a local evaluation only: it publishes an
   anonymous Mosquitto on port 1883 and an S3 server with demo credentials on
-  port 9000 on all interfaces of the host.
+  port 9000, both bound to 127.0.0.1. `examples/reference/auth/` adds broker
+  authentication and an ACL; it does not encrypt the connection.
 - Broadcast commands (`trailtransfer/all/commands`) are not implemented.
 
 ## Reporting a vulnerability
