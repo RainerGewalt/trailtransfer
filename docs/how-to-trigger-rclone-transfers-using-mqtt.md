@@ -357,6 +357,7 @@ the commands here are for a local evaluation.
 | Transfer path | rclone's own transport for the remote (in the demo plain HTTP to a local S3 server) | TrailTransfer adds no encryption of its own |
 | File integrity | rclone's exit code and counters in the record | no per-file hashes or manifest; files over `max_file_size_mb` are skipped and not counted (the record names the limit) |
 | Retries | a `job_id` runs at most once | no retry, no resume; an interrupted job is sealed as `interrupted`, what rclone had written by then is unknown |
+| Delivery | commands that arrive while the worker is connected | the worker uses a clean MQTT session: a command published while it is offline is not delivered later, even with QoS 1, and the sender gets no status. Check that the retained `health` message says `healthy`, not `stopped` or `offline`, before sending |
 | Journal | hash chain, optional Ed25519 signatures, offline verification | no detection of a cut-off end or a replaced journal without an outside anchor, no trusted time, no rclone version in the record |
 
 The full list is in [SECURITY.md](../SECURITY.md) ("Known limits") and
