@@ -9,7 +9,9 @@ offline. It works with any MQTT broker; this walkthrough uses Mosquitto.
 This page walks through the published release **0.1.4** end to end: an
 allowed transfer, a refused target, a failed job, a status query, journal
 verification with a tampered copy, and broker authentication with an ACL.
-It needs only git and Docker with Compose v2.
+The base walkthrough needs only git and Docker with Compose v2. The optional
+broker-authentication section also needs OpenSSL on the host to generate
+synthetic passwords.
 
 > *Run on 2026-12-01 with the published image
 > `ghcr.io/rainergewalt/trailtransfer:0.1.4@sha256:babc688d…c55b` (rclone
