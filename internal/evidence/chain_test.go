@@ -37,6 +37,40 @@ func sealN(t *testing.T, path string, n int) {
 	}
 }
 
+func TestSealerRefusesSequenceWraparound(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal.jsonl")
+	s := newTestSealer(t, path)
+	s.nextSeq = ^uint64(0)
+	if _, err := s.Seal("transfer.job.result", "job-max", map[string]any{"status": "completed"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Seal("transfer.job.result", "job-wrap", map[string]any{"status": "completed"}, nil); err == nil {
+		t.Fatal("sealer must refuse to wrap after uint64 max")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	recovered, err := NewSealer(Options{
+		ProducerID:      "worker-01",
+		ProducerVersion: "test",
+		Policy:          Policy{ID: "worker-policy.yaml", Version: "1", Hash: GenesisHash, Kind: PolicyKindTransfer},
+		JournalPath:     path,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := recovered.Seal("transfer.job.result", "job-wrap", map[string]any{"status": "completed"}, nil); err == nil {
+		t.Fatal("recovered sealer must refuse to wrap after uint64 max")
+	}
+	if err := recovered.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if records := readRecords(t, path); len(records) != 1 {
+		t.Fatalf("wraparound attempt appended a record: %d records", len(records))
+	}
+}
+
 func readRecords(t *testing.T, path string) [][]byte {
 	t.Helper()
 	data, err := os.ReadFile(path)

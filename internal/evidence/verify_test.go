@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -280,23 +281,566 @@ func TestVerifyStreamIDChangeIsABreak(t *testing.T) {
 	}
 }
 
-func TestVerifyAcceptsForeignMembers(t *testing.T) {
-	// A record from another producer may carry members this build does not
-	// model; they are outside the core and must not affect verification.
+func TestVerifyAcceptsKnownContextMember(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.jsonl")
 	sealN(t, path, 1)
 	lines := readRecords(t, path)
 	var m map[string]json.RawMessage
 	_ = json.Unmarshal(lines[0], &m)
-	m["context"] = json.RawMessage(`{"host":"edge-7"}`)
-	m["future_member"] = json.RawMessage(`true`)
+	m["context"] = json.RawMessage(`{"host":"edge-7","custom":{"values":[null,{"x":true}]}}`)
 	out, _ := json.Marshal(m)
 	writeRecords(t, path, [][]byte{out})
 
 	rep, _ := Verify(path, nil)
 	if !rep.OK {
-		t.Fatalf("non-core members must not break verification: %+v", rep)
+		t.Fatalf("known informational context must not break verification: %+v", rep)
 	}
+}
+
+func TestVerifyAcceptsFreePayloadAndContextValues(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "journal.jsonl")
+	s, err := NewSealer(Options{
+		JournalPath:     path,
+		ProducerID:      "worker-01",
+		ProducerVersion: "test",
+		Policy:          NoPolicy,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Seal("transfer.job.result", "job-1", map[string]any{
+		"future_member": map[string]any{"items": []any{nil, "value"}},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	line := addTopLevelMember(t, readRecords(t, path)[0], []byte(`"context"`), []byte(`{"future_context":{"nested":null}}`))
+	writeRecords(t, path, [][]byte{line})
+	rep, err := Verify(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.OK {
+		t.Fatalf("free payload and context contents must remain accepted: %+v", rep)
+	}
+}
+
+func TestVerifyRejectsNonObjectContext(t *testing.T) {
+	for _, context := range []string{`null`, `"free text"`, `[]`, `true`} {
+		t.Run(context, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "journal.jsonl")
+			sealN(t, path, 1)
+			line := addTopLevelMember(t, readRecords(t, path)[0], []byte(`"context"`), []byte(context))
+			rep, err := VerifyReader(bytes.NewReader(append(line, '\n')), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rep.OK || rep.Count(CodeSchemaInvalid) == 0 || rep.Count(CodeHashMismatch) != 0 {
+				t.Fatalf("non-object context %s must be rejected before hash checks: %+v", context, rep)
+			}
+		})
+	}
+}
+
+func TestRecordMarshalKeepsLegacyNumericSequence(t *testing.T) {
+	encoded, err := json.Marshal(Record{Seq: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &members); err != nil {
+		t.Fatal(err)
+	}
+	if string(members["seq"]) != "7" {
+		t.Fatalf("sealed output changed its seq representation: %s", members["seq"])
+	}
+	if _, ok := members["profile"]; ok {
+		t.Fatalf("empty optional profile unexpectedly changed sealed output: %s", encoded)
+	}
+}
+
+func TestVerifyRejectsUnknownTopLevelMembers(t *testing.T) {
+	for _, key := range []string{"future_member", "Payload"} {
+		t.Run(key, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "journal.jsonl")
+			sealN(t, path, 1)
+			line := readRecords(t, path)[0]
+			line = addTopLevelMember(t, line, []byte(strconv.Quote(key)), []byte(`true`))
+			rep, err := VerifyReader(bytes.NewReader(append(line, '\n')), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rep.OK || rep.Count(CodeSchemaInvalid) == 0 || rep.Count(CodeHashMismatch) != 0 {
+				t.Fatalf("unknown member %q must be rejected as schema_invalid before hash checks: %+v", key, rep)
+			}
+		})
+	}
+}
+
+func TestVerifyRejectsUnknownTypedObjectMembers(t *testing.T) {
+	cases := []struct {
+		name   string
+		object string
+		member string
+		value  []byte
+	}{
+		{name: "producer", object: "producer", member: "extra", value: []byte(`true`)},
+		{name: "producer case alias", object: "producer", member: "ID", value: []byte(`"worker-01"`)},
+		{name: "time", object: "time", member: "extra", value: []byte(`true`)},
+		{name: "actor", object: "actor", member: "extra", value: []byte(`true`)},
+		{name: "policy", object: "policy", member: "extra", value: []byte(`true`)},
+		{name: "signature", object: "signature", member: "extra", value: []byte(`true`)},
+		{name: "redaction", object: "redaction", member: "extra", value: []byte(`true`)},
+		{name: "anchor", object: "anchor", member: "extra", value: []byte(`true`)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "journal.jsonl")
+			sealN(t, path, 1)
+			line := addNestedMember(t, readRecords(t, path)[0], tc.object, tc.member, tc.value)
+			if tc.member == "ID" {
+				var rec Record
+				if err := json.Unmarshal(line, &rec); err != nil {
+					t.Fatal(err)
+				}
+				if rec.Producer.ID != "worker-01" {
+					t.Fatal("test alias must be accepted by Go's case-insensitive field matching")
+				}
+			}
+			rep, err := VerifyReader(bytes.NewReader(append(line, '\n')), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rep.OK || rep.Count(CodeSchemaInvalid) == 0 || rep.Count(CodeHashMismatch) != 0 {
+				t.Fatalf("unknown %s member %q must be rejected before hash checks: %+v", tc.object, tc.member, rep)
+			}
+			found := false
+			for _, finding := range rep.Findings {
+				if strings.Contains(finding.Message, "unknown member") && strings.Contains(finding.Message, tc.object) {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("expected an unknown-member finding for %s: %+v", tc.object, rep.Findings)
+			}
+		})
+	}
+}
+
+func TestVerifyRejectsNullEnvelopeAndTypedMembers(t *testing.T) {
+	cases := []struct {
+		name   string
+		object string
+		member string
+	}{
+		{name: "context", member: "context"},
+		{name: "signature", member: "signature"},
+		{name: "signature member", object: "signature", member: "sig"},
+		{name: "producer member", object: "producer", member: "version"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "journal.jsonl")
+			sealN(t, path, 1)
+			line := readRecords(t, path)[0]
+			if tc.object == "" {
+				line = addTopLevelMember(t, line, []byte(strconv.Quote(tc.member)), []byte(`null`))
+			} else {
+				line = addNestedMember(t, line, tc.object, tc.member, []byte(`null`))
+			}
+			rep, err := VerifyReader(bytes.NewReader(append(line, '\n')), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rep.OK || rep.Count(CodeSchemaInvalid) == 0 || rep.Count(CodeHashMismatch) != 0 {
+				t.Fatalf("null %s member must be rejected before hash checks: %+v", tc.name, rep)
+			}
+		})
+	}
+}
+
+func TestVerifyAcceptsProfileAndIncludesItInChainHash(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal.jsonl")
+	sealN(t, path, 1)
+	line := readRecords(t, path)[0]
+	var raw rawRecord
+	if err := json.Unmarshal(line, &raw); err != nil {
+		t.Fatal(err)
+	}
+	raw["profile"] = json.RawMessage(`"transfer.job.result/1"`)
+	chainHash, err := ChainHashOf(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw["chain_hash"], err = json.Marshal(chainHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err = json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeRecords(t, path, [][]byte{line})
+
+	rep, err := Verify(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.OK {
+		t.Fatalf("valid profile record must verify: %+v", rep)
+	}
+
+	raw["profile"] = json.RawMessage(`"transfer.job.result/2"`)
+	tampered, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err = VerifyReader(bytes.NewReader(append(tampered, '\n')), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.OK || rep.Count(CodeHashMismatch) != 1 || !strings.Contains(rep.Findings[0].Message, "chain_hash") {
+		t.Fatalf("changing a profile without resealing must break chain_hash: %+v", rep)
+	}
+}
+
+func TestVerifyAcceptsStringSequenceWithoutChangingItsHashedForm(t *testing.T) {
+	for _, seq := range []string{"0", "18446744073709551615"} {
+		t.Run(seq, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "journal.jsonl")
+			sealN(t, path, 1)
+			var raw rawRecord
+			if err := json.Unmarshal(readRecords(t, path)[0], &raw); err != nil {
+				t.Fatal(err)
+			}
+			raw["seq"], _ = json.Marshal(seq)
+			chainHash, err := ChainHashOf(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw["chain_hash"], err = json.Marshal(chainHash)
+			if err != nil {
+				t.Fatal(err)
+			}
+			line, err := json.Marshal(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			rep, err := VerifyReader(bytes.NewReader(append(line, '\n')), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !rep.OK {
+				t.Fatalf("canonical string sequence must verify with its original hashed form: %+v", rep)
+			}
+		})
+	}
+}
+
+func TestVerifyRejectsSequenceWraparound(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal.jsonl")
+	sealN(t, path, 2)
+	lines := readRecords(t, path)
+	var first, second rawRecord
+	if err := json.Unmarshal(lines[0], &first); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(lines[1], &second); err != nil {
+		t.Fatal(err)
+	}
+	first["seq"] = json.RawMessage(`"18446744073709551615"`)
+	firstHash, err := ChainHashOf(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first["chain_hash"], _ = json.Marshal(firstHash)
+	second["seq"] = json.RawMessage(`"0"`)
+	second["prev_hash"], _ = json.Marshal(firstHash)
+	secondHash, err := ChainHashOf(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second["chain_hash"], _ = json.Marshal(secondHash)
+	firstLine, err := json.Marshal(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondLine, err := json.Marshal(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := VerifyReader(bytes.NewReader(append(append(firstLine, '\n'), append(secondLine, '\n')...)), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.OK || rep.Count(CodeSeqGap) != 1 || rep.Count(CodeChainBreak) != 0 || rep.Count(CodeHashMismatch) != 0 {
+		t.Fatalf("sequence must not wrap from uint64 max to zero: %+v", rep)
+	}
+}
+
+func TestVerifyRejectsNoncanonicalStringSequence(t *testing.T) {
+	for _, seq := range []string{"", "00", "07", "-1", "18446744073709551616"} {
+		t.Run(seq, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "journal.jsonl")
+			sealN(t, path, 1)
+			var raw rawRecord
+			if err := json.Unmarshal(readRecords(t, path)[0], &raw); err != nil {
+				t.Fatal(err)
+			}
+			raw["seq"], _ = json.Marshal(seq)
+			line, err := json.Marshal(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rep, err := VerifyReader(bytes.NewReader(append(line, '\n')), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rep.OK || rep.Count(CodeSchemaInvalid) == 0 || rep.Count(CodeHashMismatch) != 0 {
+				t.Fatalf("noncanonical sequence %q must be rejected before hash checks: %+v", seq, rep)
+			}
+		})
+	}
+}
+
+func TestVerifyRejectsNonIntegerNumericSequence(t *testing.T) {
+	for _, seq := range []string{"-0", "1.0", "1e0", "-1", "18446744073709551616"} {
+		t.Run(seq, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "journal.jsonl")
+			sealN(t, path, 1)
+			var raw rawRecord
+			if err := json.Unmarshal(readRecords(t, path)[0], &raw); err != nil {
+				t.Fatal(err)
+			}
+			raw["seq"] = json.RawMessage(seq)
+			line, err := json.Marshal(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rep, err := VerifyReader(bytes.NewReader(append(line, '\n')), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rep.OK || rep.Count(CodeSchemaInvalid) == 0 || rep.Count(CodeHashMismatch) != 0 {
+				t.Fatalf("non-integer numeric seq %s must be rejected before hash checks: %+v", seq, rep)
+			}
+		})
+	}
+}
+
+func TestVerifyRejectsInvalidProfile(t *testing.T) {
+	for _, profile := range []string{"transfer-job/1", "transfer.job/0", "transfer.job/01"} {
+		t.Run(profile, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "journal.jsonl")
+			sealN(t, path, 1)
+			line := readRecords(t, path)[0]
+			line = addTopLevelMember(t, line, []byte(`"profile"`), []byte(strconv.Quote(profile)))
+			rep, err := VerifyReader(bytes.NewReader(append(line, '\n')), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rep.OK || rep.Count(CodeSchemaInvalid) == 0 || rep.Count(CodeHashMismatch) != 0 {
+				t.Fatalf("invalid profile %q must be rejected before hash checks: %+v", profile, rep)
+			}
+		})
+	}
+}
+
+func TestVerifyRejectsDuplicateJSONMembers(t *testing.T) {
+	cases := map[string]func(*testing.T, []byte) []byte{
+		"top-level before original": func(t *testing.T, line []byte) []byte {
+			return duplicateTopLevelPayload(t, line, []byte(`"payload"`), true)
+		},
+		"top-level after original": func(t *testing.T, line []byte) []byte {
+			return duplicateTopLevelPayload(t, line, []byte(`"payload"`), false)
+		},
+		"escaped top-level name": func(t *testing.T, line []byte) []byte {
+			return duplicateTopLevelPayload(t, line, []byte(`"pay\u006coad"`), true)
+		},
+		"escaped nested name": func(t *testing.T, line []byte) []byte {
+			return duplicateNestedPayloadMember(t, line)
+		},
+	}
+
+	for name, duplicate := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "journal.jsonl")
+			sealN(t, path, 1)
+			line := duplicate(t, readRecords(t, path)[0])
+			rep, err := VerifyReader(bytes.NewReader(append(line, '\n')), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rep.OK || rep.Count(CodeSchemaInvalid) != 1 || rep.Count(CodeHashMismatch) != 0 {
+				t.Fatalf("duplicate member must be rejected before hashes are checked: %+v", rep)
+			}
+		})
+	}
+}
+
+func TestVerifySignedRecordRejectsDuplicateBeforeCheckingSignature(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "journal.jsonl")
+	s, pub := signedSealer(t, dir, path)
+	raw, err := s.Seal("transfer.job.result", "job-1", map[string]any{"status": "completed"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	line := duplicateTopLevelPayload(t, raw, []byte(`"payload"`), true)
+	rep, err := VerifyReader(bytes.NewReader(append(line, '\n')), pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.OK || rep.Count(CodeSchemaInvalid) != 1 || rep.SignaturesChecked != 0 {
+		t.Fatalf("ambiguous signed record must be rejected before signature verification: %+v", rep)
+	}
+}
+
+func TestVerifyAcceptsKnownOptionalMembers(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "journal.jsonl")
+	s, pub := signedSealer(t, dir, path)
+	line, err := s.Seal("transfer.job.result", "job-1", map[string]any{"status": "completed"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	record := make(map[string]json.RawMessage)
+	if err := json.Unmarshal(line, &record); err != nil {
+		t.Fatal(err)
+	}
+	record["context"] = json.RawMessage(`{"host":"edge-7"}`)
+	record["correlation_id"] = json.RawMessage(`"corr-1"`)
+	record["decision_id"] = json.RawMessage(`"decision-1"`)
+	record["redaction"] = json.RawMessage(`{"fields":[],"method":"none"}`)
+	record["anchor"] = json.RawMessage(`{"kind":"other","ref":"external-1"}`)
+	line, err = json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := VerifyReader(bytes.NewReader(append(line, '\n')), pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.OK || rep.SignaturesChecked != 1 {
+		t.Fatalf("known optional members must preserve a valid signature: %+v", rep)
+	}
+}
+
+func addTopLevelMember(t *testing.T, line, key, value []byte) []byte {
+	t.Helper()
+	end := bytes.LastIndexByte(line, '}')
+	if end < 0 {
+		t.Fatal("record has no closing object delimiter")
+	}
+	out := make([]byte, 0, len(line)+len(key)+len(value)+2)
+	out = append(out, line[:end]...)
+	out = append(out, ',')
+	out = append(out, key...)
+	out = append(out, ':')
+	out = append(out, value...)
+	out = append(out, line[end:]...)
+	return out
+}
+
+func addNestedMember(t *testing.T, line []byte, object, member string, value []byte) []byte {
+	t.Helper()
+	var record map[string]json.RawMessage
+	if err := json.Unmarshal(line, &record); err != nil {
+		t.Fatal(err)
+	}
+	nested := make(map[string]json.RawMessage)
+	if raw, ok := record[object]; ok {
+		if err := json.Unmarshal(raw, &nested); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		switch object {
+		case "signature":
+			nested = map[string]json.RawMessage{
+				"alg": json.RawMessage(`"ed25519"`), "key_id": json.RawMessage(`"key-1"`), "sig": json.RawMessage(`"synthetic"`),
+			}
+		case "redaction":
+			nested = map[string]json.RawMessage{
+				"fields": json.RawMessage(`[]`), "method": json.RawMessage(`"none"`),
+			}
+		case "anchor":
+			nested = map[string]json.RawMessage{
+				"kind": json.RawMessage(`"other"`), "ref": json.RawMessage(`"external-1"`),
+			}
+		default:
+			t.Fatalf("test does not have a base %s object", object)
+		}
+	}
+	if member == "ID" {
+		delete(nested, "id")
+	}
+	nested[member] = json.RawMessage(value)
+	raw, err := json.Marshal(nested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record[object] = raw
+	out, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func duplicateTopLevelPayload(t *testing.T, line, duplicateKey []byte, before bool) []byte {
+	t.Helper()
+	var raw rawRecord
+	if err := json.Unmarshal(line, &raw); err != nil {
+		t.Fatal(err)
+	}
+	original := append([]byte(`"payload":`), raw["payload"]...)
+	duplicate := append(append(append([]byte(nil), duplicateKey...), ':'), []byte(`{"injected":true}`)...)
+
+	var replacement []byte
+	if before {
+		replacement = append(append(append([]byte(nil), duplicate...), ','), original...)
+	} else {
+		replacement = append(append(append([]byte(nil), original...), ','), duplicate...)
+	}
+	out := bytes.Replace(line, original, replacement, 1)
+	if bytes.Equal(out, line) {
+		t.Fatal("failed to insert duplicate payload member")
+	}
+	return out
+}
+
+func duplicateNestedPayloadMember(t *testing.T, line []byte) []byte {
+	t.Helper()
+	var raw rawRecord
+	if err := json.Unmarshal(line, &raw); err != nil {
+		t.Fatal(err)
+	}
+	payload := raw["payload"]
+	duplicated := bytes.Replace(payload, []byte(`"n":0`), []byte(`"n":0,"\u006e":1`), 1)
+	if bytes.Equal(duplicated, payload) {
+		t.Fatal("test payload has no expected member")
+	}
+	original := append([]byte(`"payload":`), payload...)
+	replacement := append([]byte(`"payload":`), duplicated...)
+	out := bytes.Replace(line, original, replacement, 1)
+	if bytes.Equal(out, line) {
+		t.Fatal("failed to insert duplicate nested member")
+	}
+	return out
 }
 
 func TestFindingString(t *testing.T) {

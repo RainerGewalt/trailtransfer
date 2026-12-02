@@ -6,6 +6,7 @@ as untrusted. This page says what the worker does about each threat, which
 test shows it, and where the protection ends. It describes release
 0.1.4; an earlier release lacks the protections that
 [`CHANGELOG.md`](CHANGELOG.md) lists for the versions after it.
+Changes under `Unreleased` are not present in the published 0.1.4 artifacts.
 
 ## Who can send commands
 

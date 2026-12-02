@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/RainerGewalt/trailtransfer/schemas/trail-evidence-record.schema.json",
   "title": "Trail Evidence Record v1",
-  "description": "One record of a Trail Evidence stream (schema trail.evidence/1). All hashes are SHA-256 over RFC 8785 (JCS) bytes, written as 'sha256:' + 64 lowercase hex characters. chain_hash covers exactly the members schema, producer, stream_id, seq, prev_hash, event_type, time, actor, policy, content_hash plus chain_restart and anchor_hash when present. The schema is closed: unknown members are rejected.",
+  "description": "One record of a Trail Evidence stream (schema trail.evidence/1). All hashes are SHA-256 over RFC 8785 (JCS) bytes, written as 'sha256:' + 64 lowercase hex characters. chain_hash covers exactly the members schema, producer, stream_id, seq, prev_hash, event_type, time, actor, policy, content_hash plus chain_restart, anchor_hash and profile when present. The schema is closed: unknown members are rejected.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "producer", "stream_id", "seq", "prev_hash", "event_type", "time", "actor", "policy", "payload", "content_hash", "chain_hash"],
@@ -23,7 +23,17 @@
       }
     },
     "stream_id": { "type": "string", "minLength": 1, "description": "Identifies one hash chain. A producer may run several streams." },
-    "seq": { "type": "integer", "minimum": 0, "description": "Strictly increasing by 1 within a stream unless chain_restart is true." },
+    "seq": {
+      "oneOf": [
+        { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+        {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^(0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|1844674407370955[0-0][0-9]{3}|18446744073709551[0-5][0-9]{2}|184467440737095516[0-0][0-9]{1}|1844674407370955161[0-4]|18446744073709551615)$"
+        }
+      ],
+      "description": "Strictly increasing by 1 within a stream unless chain_restart is true. TrailTransfer 0.x writes JSON numbers; the shared Trail Evidence v0.2.x string form is also accepted."
+    },
     "prev_hash": { "$ref": "#/$defs/hash", "description": "chain_hash of the previous record; all zeros for the first record of a stream." },
     "event_type": { "type": "string", "pattern": "^[a-z0-9_-]+\\.[a-z0-9_-]+\\.[a-z0-9_-]+$", "description": "<domain>.<noun>.<verb> in lowercase, e.g. transfer.job.result." },
     "time": {
@@ -62,6 +72,7 @@
     "payload": { "description": "Any JSON value; an object is recommended. content_hash is computed over its JCS form." },
     "content_hash": { "$ref": "#/$defs/hash", "description": "SHA-256 of JCS(payload)." },
     "chain_hash": { "$ref": "#/$defs/hash", "description": "SHA-256 of JCS(core)." },
+    "profile": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_]*)+/[1-9][0-9]*$", "description": "Optional payload profile identifier; part of the core and therefore covered by chain_hash." },
     "chain_restart": { "const": true, "description": "Present and true when seq restarts (new process, new storage). anchor_hash is then required and prev_hash must equal anchor_hash." },
     "anchor_hash": { "$ref": "#/$defs/hash", "description": "Last known chain_hash of the previous segment, or all zeros if unknown." },
     "signature": {

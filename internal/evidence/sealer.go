@@ -41,13 +41,14 @@ type Sealer struct {
 	policy     Policy
 	timeSource string
 
-	mu             sync.Mutex
-	nextSeq        uint64
-	lastHash       string
-	restartPending bool
-	journal        *os.File
-	signer         *Signer
-	now            func() time.Time
+	mu                sync.Mutex
+	nextSeq           uint64
+	sequenceExhausted bool
+	lastHash          string
+	restartPending    bool
+	journal           *os.File
+	signer            *Signer
+	now               func() time.Time
 
 	// durable is the journal length up to which records are known to be
 	// written and synced. The outbox publishes nothing beyond it.
@@ -136,7 +137,12 @@ func (s *Sealer) recover(path string) error {
 		if tail.ChainHash == "" {
 			return fmt.Errorf("evidence journal %q: line without chain_hash", path)
 		}
-		s.nextSeq = tail.Seq + 1
+		if tail.Seq == ^uint64(0) {
+			s.nextSeq = tail.Seq
+			s.sequenceExhausted = true
+		} else {
+			s.nextSeq = tail.Seq + 1
+		}
 		s.lastHash = tail.ChainHash
 	}
 	return sc.Err()
@@ -198,6 +204,9 @@ func (s *Sealer) Seal(eventType, jobID string, payload any, actor *Actor) (json.
 	if s.failed != nil {
 		return nil, fmt.Errorf("evidence journal unavailable since an earlier write failed: %w", s.failed)
 	}
+	if s.sequenceExhausted {
+		return nil, errors.New("evidence sequence exhausted at uint64 maximum")
+	}
 
 	rec := Record{
 		Schema:      Schema,
@@ -247,7 +256,11 @@ func (s *Sealer) Seal(eventType, jobID string, payload any, actor *Actor) (json.
 			return nil, s.failed
 		}
 	}
-	s.nextSeq = rec.Seq + 1
+	if rec.Seq == ^uint64(0) {
+		s.sequenceExhausted = true
+	} else {
+		s.nextSeq = rec.Seq + 1
+	}
 	s.lastHash = rec.ChainHash
 	s.restartPending = false
 	return out, nil

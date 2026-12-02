@@ -7,6 +7,22 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- `trailtransfer verify` rejects duplicate JSON members at every depth,
+  unknown envelope members and unknown fields in closed typed objects. It also
+  validates and hashes the optional `profile` member. This closes a parser
+  ambiguity; it does not establish a signature bypass.
+- The verifier uses `github.com/gowebpki/jcs` v1.0.2, already present on
+  `main`, which avoids the quadratic canonicalization cost for large JSON
+  values.
+
+### Fixed
+
+- The verifier accepts both the existing numeric `seq` representation and
+  canonical unsigned decimal strings without changing TrailTransfer's
+  numeric output. A sequence can no longer wrap from `uint64` maximum to zero.
+
 ## [0.1.4] - 2026-11-24
 
 ### Security
