@@ -88,7 +88,7 @@ Status queries and cancel commands are control actions and are not sealed.
 | `schema` | always `trail.evidence/1` |
 | `producer` | `kind` `transfer-worker`, `id` = `worker_id`, `version` = build version |
 | `stream_id` | `worker_id`; one worker is one stream |
-| `seq` | 0 for the first record of a stream, then +1 per record |
+| `seq` | 0 for the first record of a stream, then +1 per record; TrailTransfer 0.x writes a JSON number, while verification also accepts the shared Trail Evidence v0.2.x canonical decimal-string form |
 | `prev_hash` | `chain_hash` of the previous record; all zeros (genesis) for the first |
 | `event_type` | `transfer.job.result` for completed, failed and cancelled jobs; `transfer.job.rejected` for jobs turned away by schema or policy; `transfer.job.interrupted` for jobs the worker did not see to their end |
 | `time` | `recorded_at` = sealing time in RFC 3339 UTC; `source` = `system` |
@@ -116,9 +116,16 @@ Status queries and cancel commands are control actions and are not sealed.
 - **content_hash** proves the payload was not altered.
 - **chain_hash** covers exactly the core members `schema`, `producer`,
   `stream_id`, `seq`, `prev_hash`, `event_type`, `time`, `actor`, `policy`,
-  `content_hash`, plus `chain_restart` and `anchor_hash` when present. The
-  payload enters through `content_hash`; `job_id`, `signature` and `context`
-  are outside the core.
+  `content_hash`, plus `chain_restart`, `anchor_hash` and `profile` when
+  present. The payload enters through `content_hash`; `job_id`, `signature`
+  and `context` are outside the core.
+- The envelope is closed to the members listed in the record schema.
+  Verification rejects unknown top-level members and duplicate JSON member
+  names at any depth. `context` is an allowed informational member, but is
+  outside the hashes and is not integrity-protected.
+- `profile` is an optional payload-schema identifier. When present it is
+  validated and included in `chain_hash`, as defined by the supported Trail
+  Evidence record profile. TrailTransfer's sealed output does not add it.
 - **Hashes** are written as `sha256:` followed by 64 lowercase hex characters.
 
 ## What the payload says about a run

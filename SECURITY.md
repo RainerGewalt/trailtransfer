@@ -4,8 +4,9 @@ TrailTransfer moves files on edge and IIoT systems on commands it receives
 over MQTT. Those commands are its threat surface, and the design treats them
 as untrusted. This page says what the worker does about each threat, which
 test shows it, and where the protection ends. It describes release
-0.1.4; an earlier release lacks the protections that
+0.1.5; an earlier release lacks the protections that
 [`CHANGELOG.md`](CHANGELOG.md) lists for the versions after it.
+Changes under `Unreleased` are not part of 0.1.5.
 
 ## Who can send commands
 
@@ -98,12 +99,14 @@ or a compromised sender can do.
 - Keep broker traffic on the host or a trusted segment, or tunnel it (see
   "No TLS to the broker").
 - Pin the rclone version you deploy. It is not reported in capabilities or
-  results; the container image ships rclone 1.68.
+  results; the 0.1.5 image ships rclone 1.76. The 0.1.4 image ships rclone
+  1.68.2.
 - Mount `/config` and the source data read-only and give the worker only the
   directories its policy names.
 - The Docker Compose demo is for a local evaluation only: it publishes an
   anonymous Mosquitto on port 1883 and an S3 server with demo credentials on
-  port 9000 on all interfaces of the host.
+  port 9000, both bound to 127.0.0.1. `examples/reference/auth/` adds broker
+  authentication and an ACL; it does not encrypt the connection.
 - Broadcast commands (`trailtransfer/all/commands`) are not implemented.
 
 ## Reporting a vulnerability

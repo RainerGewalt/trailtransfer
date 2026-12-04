@@ -388,10 +388,10 @@ over plain TCP; TLS is not supported.
 
 ## Container architecture
 
-The Docker image is a multi-stage build:
+The [Dockerfile](../Dockerfile) pins the images for all three stages:
 
-1. `golang:1.26` builds a static TrailTransfer binary.
-2. `rclone/rclone:1.68` supplies the rclone executable.
+1. The Go build image builds a static TrailTransfer binary.
+2. The rclone image supplies the rclone executable.
 3. `gcr.io/distroless/static-debian12:nonroot` is the runtime image.
 
 The final container runs as `nonroot:nonroot` and contains no shell. The Compose

@@ -11,8 +11,10 @@
 # It needs what the README asks of a user: git, Go 1.26 or newer, Docker with
 # Compose v2, mosquitto_pub and mosquitto_sub, and free ports 1883 and 9000
 # (the Compose variables MQTT_PORT and S3_PORT move them).
-# If the independent verifier trail-evidence is on PATH, the journals are also
-# checked with it (L3); otherwise that step says it was skipped.
+# The journals are also checked with the independent verifier trail-evidence
+# (L3), installed at a pinned version into the run's own bin/
+# (TRAIL_EVIDENCE_VERSION overrides it); the step fails if it cannot be
+# installed, it is never skipped.
 #
 # FIRST_USE_KEEP=1 keeps the working directory for inspection.
 set -euo pipefail
@@ -221,16 +223,21 @@ step "Check that source and target match (Quickstart 3, check.json)"
 send -f examples/commands/check.json
 expect_result job-020 '"status":"completed"'
 
-step "Refused by policy (README: sync-dry-run.json; Quickstart 3: source /etc)"
+step "Refused by policy (README: sync-dry-run.json; Quickstart 3: source /etc; a target outside allowed_targets)"
 send -f examples/commands/sync-dry-run.json
 expect_result job-014 '"status":"rejected"' 'allow_sync_delete'
 send -m '{"job_id":"demo-2","action":"copy","source":"/etc","target":"s3-demo:trailtransfer","operator":"you"}'
 expect_result demo-2 '"status":"rejected"'
+send -m '{"job_id":"demo-3","action":"copy","source":"/data/input","target":"s3-demo:other-bucket","dry_run":false}'
+expect_result demo-3 '"status":"rejected"' 'is not under any allowed_targets entry'
+buckets="$(docker compose exec -T s3 ls /data)" || fail "docker compose exec s3 ls /data"
+grep -qx other-bucket <<<"$buckets" && fail "the refused target was created: $buckets"
+ok "no bucket other-bucket on the S3 server: $(tr '\n' ' ' <<<"$buckets")"
 
 # ---------------------------------------------------------------------------
 step "Verify the journal (Quickstart 4 and README)"
-run_cli 0 '^OK: 4 record\(s\)' docker compose exec -T trailtransfer trailtransfer verify /data/evidence/journal.jsonl
-run_cli 0 '^OK: 4 record\(s\)' "$tt" verify evidence/journal.jsonl
+run_cli 0 '^OK: 5 record\(s\)' docker compose exec -T trailtransfer trailtransfer verify /data/evidence/journal.jsonl
+run_cli 0 '^OK: 5 record\(s\)' "$tt" verify evidence/journal.jsonl
 awk '!done && sub(/"status":"completed"/, "\"status\":\"failed\"") { done = 1 } 1' \
 	evidence/journal.jsonl >"$work/edited.jsonl"
 cmp -s evidence/journal.jsonl "$work/edited.jsonl" && fail "could not edit a copy of the journal"
@@ -269,7 +276,10 @@ step "Independent verifier trail-evidence (L3)"
 # L3 is part of the gate: the pinned reference verifier is installed for this
 # run, its version is checked, and the step fails if either does not happen.
 # A trail-evidence already on PATH is not used, because its version is unknown.
-TE_VERSION="${TRAIL_EVIDENCE_VERSION:-v0.2.1}"
+# v0.2.3 carries the fixes of GHSA-55rh-j682-vgvp, GHSA-5h2r-r6xm-4mr5,
+# GHSA-r5q4-fq47-4mxq and GHSA-64cp-9j5f-v7gw; v0.2.1 reports an empty
+# journal or a directory as VALID.
+TE_VERSION="${TRAIL_EVIDENCE_VERSION:-v0.2.3}"
 te="$work/bin/trail-evidence"
 GOBIN="$work/bin" go install "github.com/RainerGewalt/trail-evidence/go/cmd/trail-evidence@$TE_VERSION" 2>"$work/trail-evidence-install.log" \
 	|| fail "go install trail-evidence@$TE_VERSION failed (see $work/trail-evidence-install.log); the independent verification is part of this gate and cannot be skipped"

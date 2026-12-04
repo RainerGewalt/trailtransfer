@@ -97,3 +97,12 @@ never verify.
   stale `create_sftp_test_cases.sh` helper.
 - Added `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, GitHub
   issue/PR templates, `docs/RELEASE.md`, and a `Makefile`.
+
+## Upgrading the journal verifier to v0.1.5
+
+Existing journals that conform to Trail Evidence Record v1 can be verified in
+place. The verifier still accepts numeric sequence values and also accepts
+canonical unsigned decimal strings. It now rejects ambiguous or malformed
+records that older versions could accept. If verification fails after an
+upgrade, preserve the original journal and inspect the reported record and
+error against the [evidence model](EVIDENCE_MODEL.md).

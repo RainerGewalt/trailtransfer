@@ -1,0 +1,21 @@
+# Broker authentication and an ACL for the demo stack. Apply it on top of the
+# release override, see docs/how-to-trigger-rclone-transfers-using-mqtt.md,
+# "Broker authentication and ACL":
+#
+#   export COMPOSE_FILE=docker-compose.yaml:examples/reference/compose.release.yaml:examples/reference/auth/compose.auth.yaml
+#
+# The passwords come from the environment (TT_WORKER_PASSWORD) and from
+# examples/reference/auth/passwd, which you create; neither is committed.
+# This restricts who may publish commands. It does not encrypt the
+# connection: TrailTransfer 0.1.4 has no TLS, so the password travels in
+# plain text between worker and broker.
+services:
+  mqtt:
+    volumes:
+      - ./examples/reference/auth/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./examples/reference/auth/acl:/mosquitto/config/acl:ro
+      - ./examples/reference/auth/passwd:/mosquitto/config/passwd:ro
+  trailtransfer:
+    environment:
+      TRAILTRANSFER_MQTT_USERNAME: worker-01
+      TRAILTRANSFER_MQTT_PASSWORD: ${TT_WORKER_PASSWORD:?set TT_WORKER_PASSWORD, see examples/reference/auth/compose.auth.yaml}

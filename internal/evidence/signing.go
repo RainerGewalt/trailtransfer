@@ -13,8 +13,10 @@ import (
 )
 
 // Signer holds an Ed25519 private key used to sign each record's chain hash.
-// Signatures make the chain non-repudiable and defeat a whole-suffix rewrite
-// (an actor without the key cannot re-sign forged records).
+// A signature shows that the holder of the signing key sealed the record and
+// defeats a whole-suffix rewrite (an actor without the key cannot re-sign
+// forged records). It does not show who operated the key or that the recorded
+// transfer took place.
 type Signer struct {
 	priv  ed25519.PrivateKey
 	keyID string

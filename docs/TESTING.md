@@ -32,10 +32,10 @@ canonicalisation vectors live in `internal/evidence/testdata/vectors.json`
 and are checked by `internal/evidence/vectors_test.go`. The journals of a
 real run are also checked by the independent
 [trail-evidence](https://github.com/RainerGewalt/trail-evidence) verifier
-inside `make first-use` when `trail-evidence` is on `PATH`: the demo journal
-and the signed journal must be `VALID`, an edited copy `INVALID`. Without the
-verifier that step is reported as skipped, so a release check runs with it
-installed.
+inside `make first-use`: the step installs a pinned version (v0.2.3,
+`TRAIL_EVIDENCE_VERSION` overrides it), the demo journal and the signed
+journal must be `VALID`, an edited copy `INVALID`. The step is never
+skipped; if the verifier cannot be installed, the run fails.
 
 **L4 Scenario.** Product behaviour on a real broker and a real rclone, with
 commands sent with `mosquitto_pub` and results read from the worker's topics
@@ -180,7 +180,7 @@ Recorded controls:
   passes.
 - `make first-use`, step "Independent verifier trail-evidence (L3)": the
   step installs the pinned trail-evidence (`TRAIL_EVIDENCE_VERSION`,
-  default v0.2.1) into the run's own `bin/`, checks the reported version
+  default v0.2.3) into the run's own `bin/`, checks the reported version
   and verifies the journals with it; a verifier already on PATH is not
   used. Control: `TRAIL_EVIDENCE_VERSION=v0.0.0-missing make first-use`
   fails at that step with `go install trail-evidence@v0.0.0-missing

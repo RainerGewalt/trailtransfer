@@ -1,0 +1,21 @@
+# Runs the demo stack on the published release 0.1.4 instead of a build of
+# the working tree. Used by docs/how-to-trigger-rclone-transfers-using-mqtt.md.
+#
+#   export COMPOSE_FILE=docker-compose.yaml:examples/reference/compose.release.yaml
+#   docker compose up -d --no-build
+#
+# Every image is pinned by digest to what the v0.1.4 tag uses, so the stack
+# matches the release even where docker-compose.yaml on main has moved on
+# (for example to a newer rclone image). Policy, rclone.conf and the broker
+# configuration come from ./config and are unchanged since v0.1.4.
+services:
+  trailtransfer:
+    # Multi-platform index of ghcr.io/rainergewalt/trailtransfer:0.1.4
+    # (rclone 1.68 inside).
+    image: ghcr.io/rainergewalt/trailtransfer:0.1.4@sha256:babc688da53636fb5f51fd6a4cb1da3613503f9f3b733ab06a3c09ebe335c55b
+  evidence-init:
+    image: rclone/rclone:1.68@sha256:74c51b8817e5431bd6d7ed27cb2a50d8ee78d77f6807b72a41ef6f898845942b
+  mqtt:
+    image: eclipse-mosquitto:2@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
+  s3:
+    image: rclone/rclone:1.68@sha256:74c51b8817e5431bd6d7ed27cb2a50d8ee78d77f6807b72a41ef6f898845942b

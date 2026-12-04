@@ -1,8 +1,10 @@
 package evidence
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"strconv"
 )
 
 // Schema is the record format every sealed record declares. It follows the
@@ -107,6 +109,7 @@ type Record struct {
 	Payload     json.RawMessage `json:"payload"`
 	ContentHash string          `json:"content_hash"`
 	ChainHash   string          `json:"chain_hash"`
+	Profile     string          `json:"profile,omitempty"`
 
 	ChainRestart bool   `json:"chain_restart,omitempty"`
 	AnchorHash   string `json:"anchor_hash,omitempty"`
@@ -120,12 +123,55 @@ type Record struct {
 	Anchor        *Anchor         `json:"anchor,omitempty"`
 }
 
+func (r *Record) UnmarshalJSON(data []byte) error {
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(data, &members); err != nil {
+		return err
+	}
+	seqRaw, hasSeq := members["seq"]
+	delete(members, "seq")
+	rest, err := json.Marshal(members)
+	if err != nil {
+		return err
+	}
+	type recordAlias Record
+	var decoded recordAlias
+	if err := json.Unmarshal(rest, &decoded); err != nil {
+		return err
+	}
+	*r = Record(decoded)
+	if !hasSeq {
+		return nil
+	}
+
+	seqRaw = bytes.TrimSpace(seqRaw)
+	if len(seqRaw) == 0 || bytes.Equal(seqRaw, []byte("null")) {
+		return fmt.Errorf("seq must be a uint64 integer or canonical decimal string")
+	}
+	var seq uint64
+	if seqRaw[0] == '"' {
+		var text string
+		if err := json.Unmarshal(seqRaw, &text); err != nil {
+			return fmt.Errorf("seq: %w", err)
+		}
+		parsed, err := strconv.ParseUint(text, 10, 64)
+		if err != nil || strconv.FormatUint(parsed, 10) != text {
+			return fmt.Errorf("seq %q is not a canonical uint64 decimal string", text)
+		}
+		seq = parsed
+	} else if err := json.Unmarshal(seqRaw, &seq); err != nil {
+		return fmt.Errorf("seq: %w", err)
+	}
+	r.Seq = seq
+	return nil
+}
+
 // coreKeys are the members the chain hash covers, exactly as the
-// specification lists them. chain_restart and anchor_hash are included only
-// when present in the record.
+// specification lists them. Optional members are included only when present.
 var coreKeys = []string{
 	"schema", "producer", "stream_id", "seq", "prev_hash", "event_type",
 	"time", "actor", "policy", "content_hash", "chain_restart", "anchor_hash",
+	"profile",
 }
 
 // requiredKeys must be present in every record.
@@ -135,9 +181,8 @@ var requiredKeys = []string{
 }
 
 // rawRecord is a record as it appears on the wire, member by member. Working
-// on the raw members keeps seal and verify byte-identical and lets verify
-// handle records from any producer, including members this build does not
-// model.
+// on the raw members keeps seal and verify byte-identical. Verify rejects
+// unknown envelope members; payload and context carry producer-defined data.
 type rawRecord map[string]json.RawMessage
 
 // CoreJCS returns the canonical bytes of the record core that chain_hash

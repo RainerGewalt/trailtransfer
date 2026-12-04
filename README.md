@@ -101,15 +101,15 @@ manager · an enterprise MFT suite · a cloud service.
 
 ## Install
 
-- **Container image** for linux/amd64 and linux/arm64, with rclone 1.68
+- **Container image** for linux/amd64 and linux/arm64, with rclone 1.76
   inside, running as `nonroot`:
-  `docker pull ghcr.io/rainergewalt/trailtransfer:0.1.4`. Mount config,
+  `docker pull ghcr.io/rainergewalt/trailtransfer:0.1.5`. Mount config,
   policy and `rclone.conf` under `/config` as `docker-compose.yaml` does.
 - **Go 1.26 or newer:**
   `go install github.com/RainerGewalt/trailtransfer/cmd/trailtransfer@latest`.
   Transfer jobs need `rclone` on the `PATH`; without it the worker starts,
   reports `rclone_available: false` and fails transfer jobs. A binary built
-  this way reports the module version, for example `0.1.4`.
+  this way reports the module version, for example `0.1.5`.
 - **From a clone:** `make build`, or `go build ./cmd/trailtransfer`.
 
 The GitHub release has no prebuilt binaries yet.
@@ -147,6 +147,10 @@ whose `payload` carries `command_hash`, `policy_version`, `policy_hash` and
 > **rejected** by the demo policy — `sync` can delete on the target, so it is
 > gated behind `allow_sync_delete` (default `false`) — to show what a policy
 > denial looks like.
+
+The walkthrough [How to trigger rclone transfers using MQTT](docs/how-to-trigger-rclone-transfers-using-mqtt.md)
+runs the published 0.1.4 images with Docker only and adds a refused target,
+a failed job, broker authentication with an ACL, and the limits.
 
 ## Example command
 
@@ -354,6 +358,8 @@ make first-use        # README and Quickstart from a fresh clone, see docs/TESTI
   base images are pinned by digest.
 - **v0.1.4** *(released 2026-11-24)* — a dependency update
   (`gorilla/websocket`, GO-2026-6278); nothing else changed.
+- **v0.1.5** *(released 2026-12-04)* — stricter journal verification,
+  rclone 1.76 in the container, and an end-to-end reference walkthrough.
 - **0.2.0** ([milestone](https://github.com/RainerGewalt/trailtransfer/milestone/1))
   — a per-file transfer manifest as its own evidence record (#2); a
   public end-to-end demo between simulated systems with verification (#3);

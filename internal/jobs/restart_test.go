@@ -392,6 +392,8 @@ func TestRecoverRefusesJournalWithPartialLastLine(t *testing.T) {
 	<-r1.started
 	close(r1.release)
 	waitJournal(t, dir, 1)
+	// The outcome can be visible before the worker clears its running state.
+	p1.mgr.wg.Wait()
 	p1.sealer.Close()
 	f, err := os.OpenFile(journalPath(dir), os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
