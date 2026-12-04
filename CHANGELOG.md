@@ -10,9 +10,14 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 ### Security
 
 - `trailtransfer verify` rejects duplicate JSON members at every depth,
-  unknown envelope members and unknown fields in closed typed objects. It also
-  validates and hashes the optional `profile` member. This closes a parser
-  ambiguity; it does not establish a signature bypass.
+  unknown envelope members and unknown fields in closed typed objects. It
+  requires `kind`, `id` and `version` in `producer`, `fields` and `method`
+  in optional `redaction`, and `kind` and `ref` in optional `anchor`; optional
+  `signature` must carry `alg`, `key_id` and `sig`. It requires `chain_restart`
+  to be true when present and requires a valid `anchor_hash` with it; an
+  `anchor_hash` cannot appear without `chain_restart`. It also validates and
+  hashes the optional `profile` member. This closes a parser ambiguity; it
+  does not establish a signature bypass.
 - The verifier uses `github.com/gowebpki/jcs` v1.0.2, already present on
   `main`, which avoids the quadratic canonicalization cost for large JSON
   values.

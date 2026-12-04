@@ -75,6 +75,7 @@ const maxSequence = ^uint64(0)
 var producerKinds = map[string]bool{"broker": true, "transfer-worker": true, "source-bridge": true, "ml-pipeline": true, "persistence": true, "other": true}
 var timeSources = map[string]bool{"system": true, "ntp": true, "tsa": true, "seq-reconstructed": true, "unknown": true}
 var actorAuths = map[string]bool{"broker-authenticated": true, "self-declared": true, "operator-token": true, "none": true}
+var anchorKinds = map[string]bool{"trailmq": true, "tsa": true, "worm": true, "other": true}
 
 // Verify independently re-checks an evidence journal following the Trail
 // Evidence Record v1 algorithm: for each record in file order it checks the
@@ -332,6 +333,18 @@ func schemaProblems(raw rawRecord, rec *Record) []string {
 	for _, object := range []string{"producer", "time", "actor", "policy", "signature", "redaction", "anchor"} {
 		out = append(out, unknownTypedObjectMembers(raw[object], object)...)
 	}
+	for _, required := range []struct {
+		object  string
+		members []string
+	}{
+		{object: "producer", members: []string{"kind", "id", "version"}},
+		{object: "redaction", members: []string{"fields", "method"}},
+		{object: "anchor", members: []string{"kind", "ref"}},
+	} {
+		if _, present := raw[required.object]; present {
+			out = append(out, requiredTypedObjectMemberProblems(raw[required.object], required.object, required.members...)...)
+		}
+	}
 	if rec.Schema != Schema {
 		out = append(out, fmt.Sprintf("schema %q, expected %q", rec.Schema, Schema))
 	}
@@ -340,6 +353,9 @@ func schemaProblems(raw rawRecord, rec *Record) []string {
 	}
 	if rec.Producer.ID == "" {
 		out = append(out, "producer.id is empty")
+	}
+	if rec.Anchor != nil && !anchorKinds[rec.Anchor.Kind] {
+		out = append(out, fmt.Sprintf("anchor.kind %q is not a known kind", rec.Anchor.Kind))
 	}
 	if rec.StreamID == "" {
 		out = append(out, "stream_id is empty")
@@ -366,6 +382,9 @@ func schemaProblems(raw rawRecord, rec *Record) []string {
 	}
 	if rec.Policy.ID == "" || rec.Policy.Version == "" {
 		out = append(out, "policy.id and policy.version are required")
+	}
+	if _, present := raw["chain_restart"]; present && !rec.ChainRestart {
+		out = append(out, "chain_restart must be true when present")
 	}
 	if rec.ChainRestart && !hashPattern.MatchString(rec.AnchorHash) {
 		out = append(out, "chain_restart without a valid anchor_hash")
@@ -416,6 +435,20 @@ func nullMemberProblems(raw rawRecord) []string {
 		}
 	}
 	return out
+}
+
+func requiredTypedObjectMemberProblems(raw json.RawMessage, object string, required ...string) []string {
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &members); err != nil || members == nil {
+		return nil
+	}
+	var problems []string
+	for _, member := range required {
+		if _, present := members[member]; !present {
+			problems = append(problems, fmt.Sprintf("missing member %q in %s", member, object))
+		}
+	}
+	return problems
 }
 
 func isJSONNull(raw json.RawMessage) bool {

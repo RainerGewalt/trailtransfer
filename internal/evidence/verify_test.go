@@ -740,6 +740,153 @@ func TestVerifyAcceptsKnownOptionalMembers(t *testing.T) {
 	}
 }
 
+func TestVerifyRejectsSchemaIncompleteTypedObjects(t *testing.T) {
+	cases := []struct {
+		name   string
+		object string
+		edit   func(map[string]json.RawMessage)
+	}{
+		{
+			name:   "empty redaction",
+			object: "redaction",
+			edit:   func(map[string]json.RawMessage) {},
+		},
+		{
+			name:   "missing producer.version",
+			object: "producer",
+			edit:   func(m map[string]json.RawMessage) { delete(m, "version") },
+		},
+		{
+			name:   "missing anchor.kind",
+			object: "anchor",
+			edit: func(m map[string]json.RawMessage) {
+				delete(m, "kind")
+				m["ref"] = json.RawMessage(`"external-1"`)
+			},
+		},
+		{
+			name:   "invalid anchor.kind",
+			object: "anchor",
+			edit: func(m map[string]json.RawMessage) {
+				m["kind"] = json.RawMessage(`"invalid"`)
+				m["ref"] = json.RawMessage(`"external-1"`)
+			},
+		},
+		{
+			name:   "missing anchor.ref",
+			object: "anchor",
+			edit: func(m map[string]json.RawMessage) {
+				m["kind"] = json.RawMessage(`"other"`)
+				delete(m, "ref")
+			},
+		},
+		{
+			name:   "redaction fields type decode failure",
+			object: "redaction",
+			edit: func(m map[string]json.RawMessage) {
+				m["fields"] = json.RawMessage(`"not-an-array"`)
+				m["method"] = json.RawMessage(`"none"`)
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "journal.jsonl")
+			sealN(t, path, 1)
+			line := modifyNestedObject(t, readRecords(t, path)[0], tc.object, tc.edit)
+			writeRecords(t, path, [][]byte{line})
+
+			rep, err := Verify(path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rep.OK || rep.Count(CodeSchemaInvalid) == 0 || rep.Count(CodeHashMismatch) != 0 {
+				t.Fatalf("%s must be rejected as schema_invalid before hash checks: %+v", tc.name, rep)
+			}
+		})
+	}
+}
+
+func TestVerifyRejectsInvalidRestartMetadataWithoutBreakingValidPrefix(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(rawRecord)
+	}{
+		{
+			name: "chain_restart false",
+			mutate: func(raw rawRecord) {
+				raw["chain_restart"] = json.RawMessage(`false`)
+			},
+		},
+		{
+			name: "anchor_hash alone",
+			mutate: func(raw rawRecord) {
+				delete(raw, "chain_restart")
+				raw["anchor_hash"], _ = json.Marshal(GenesisHash)
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "journal.jsonl")
+			sealN(t, path, 2)
+			lines := readRecords(t, path)
+			var raw rawRecord
+			if err := json.Unmarshal(lines[1], &raw); err != nil {
+				t.Fatal(err)
+			}
+			tc.mutate(raw)
+			chainHash, err := ChainHashOf(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw["chain_hash"], err = json.Marshal(chainHash)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines[1], err = json.Marshal(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeRecords(t, path, lines)
+
+			rep, err := Verify(path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rep.OK || rep.Entries != 2 || rep.Count(CodeSchemaInvalid) == 0 ||
+				rep.Count(CodeHashMismatch) != 0 || rep.Count(CodeChainBreak) != 0 {
+				t.Fatalf("%s must be rejected without a hash mismatch or an unrelated chain break: %+v", tc.name, rep)
+			}
+		})
+	}
+}
+
+func modifyNestedObject(t *testing.T, line []byte, object string, edit func(map[string]json.RawMessage)) []byte {
+	t.Helper()
+	var record map[string]json.RawMessage
+	if err := json.Unmarshal(line, &record); err != nil {
+		t.Fatal(err)
+	}
+	members := make(map[string]json.RawMessage)
+	if raw, present := record[object]; present {
+		if err := json.Unmarshal(raw, &members); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit(members)
+	encoded, err := json.Marshal(members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record[object] = encoded
+	out, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 func addTopLevelMember(t *testing.T, line, key, value []byte) []byte {
 	t.Helper()
 	end := bytes.LastIndexByte(line, '}')
