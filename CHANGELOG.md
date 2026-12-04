@@ -7,6 +7,8 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-04
+
 ### Security
 
 - `trailtransfer verify` rejects duplicate JSON members at every depth,
@@ -395,7 +397,8 @@ First release of TrailTransfer, the Go successor of FileFlux.
   trusted time and key management remain operator responsibilities. No GxP,
   Part 11 or certification claim is made.
 
-[Unreleased]: https://github.com/RainerGewalt/trailtransfer/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/RainerGewalt/trailtransfer/compare/v0.1.5...HEAD
+[0.1.5]: https://github.com/RainerGewalt/trailtransfer/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/RainerGewalt/trailtransfer/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/RainerGewalt/trailtransfer/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/RainerGewalt/trailtransfer/compare/v0.1.1...v0.1.2
