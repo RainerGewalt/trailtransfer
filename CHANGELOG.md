@@ -9,6 +9,11 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [0.1.5] - 2026-12-04
 
+### Changed
+
+- The container builds with Go 1.27 and ships rclone 1.76. The demo S3 service
+  also uses rclone 1.76.
+
 ### Security
 
 - `trailtransfer verify` rejects duplicate JSON members at every depth,
