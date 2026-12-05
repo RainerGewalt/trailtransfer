@@ -383,8 +383,9 @@ connection they are dropped, because they describe a moment that has passed.
   executed at most once.
 
 The command field `operator` is self-declared. Strong command identity depends
-on broker authentication, ACLs and deployment governance. The client connects
-over plain TCP; TLS is not supported.
+on broker authentication, ACLs and deployment governance. The client uses
+plain TCP by default and supports [server-authenticated MQTT TLS](../README.md#mqtt-over-tls)
+when enabled.
 
 ## Container architecture
 

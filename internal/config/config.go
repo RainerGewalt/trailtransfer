@@ -5,6 +5,9 @@ package config
 
 import (
 	"bytes"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -27,6 +30,11 @@ type Config struct {
 		Username         string `yaml:"username"`
 		Password         string `yaml:"password"`
 		KeepAliveSeconds int    `yaml:"keep_alive_seconds"`
+		TLS              struct {
+			Enabled            bool   `yaml:"enabled"`
+			CAFile             string `yaml:"ca_file"`
+			AllowTLS12Fallback bool   `yaml:"allow_tls12_fallback"`
+		} `yaml:"tls"`
 	} `yaml:"mqtt"`
 
 	PolicyFile string `yaml:"policy_file"`
@@ -87,7 +95,9 @@ func Load(path string) (*Config, error) {
 		}
 	}
 
-	c.applyEnv()
+	if err := c.applyEnv(); err != nil {
+		return nil, err
+	}
 
 	const unused = "has no effect and will be removed: the limit is max_parallel_jobs in the policy file"
 	if c.DeprecatedMaxParallelJobs != nil {
@@ -103,13 +113,28 @@ func Load(path string) (*Config, error) {
 	return c, nil
 }
 
-func (c *Config) applyEnv() {
+func (c *Config) applyEnv() error {
 	setStr(&c.WorkerID, "TRAILTRANSFER_WORKER_ID")
 	setStr(&c.TopicPrefix, "TRAILTRANSFER_TOPIC_PREFIX")
 	setStr(&c.MQTT.Host, "TRAILTRANSFER_MQTT_HOST")
 	setInt(&c.MQTT.Port, "TRAILTRANSFER_MQTT_PORT")
 	setStr(&c.MQTT.Username, "TRAILTRANSFER_MQTT_USERNAME")
 	setStr(&c.MQTT.Password, "TRAILTRANSFER_MQTT_PASSWORD")
+	setStr(&c.MQTT.TLS.CAFile, "TRAILTRANSFER_MQTT_TLS_CA_FILE")
+	if value, ok := os.LookupEnv("TRAILTRANSFER_MQTT_TLS_ENABLED"); ok && value != "" {
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return fmt.Errorf("parse TRAILTRANSFER_MQTT_TLS_ENABLED: %w", err)
+		}
+		c.MQTT.TLS.Enabled = enabled
+	}
+	if value, ok := os.LookupEnv("TRAILTRANSFER_MQTT_TLS_ALLOW_TLS12_FALLBACK"); ok && value != "" {
+		allow, err := strconv.ParseBool(value)
+		if err != nil {
+			return fmt.Errorf("parse TRAILTRANSFER_MQTT_TLS_ALLOW_TLS12_FALLBACK: %w", err)
+		}
+		c.MQTT.TLS.AllowTLS12Fallback = allow
+	}
 	setStr(&c.PolicyFile, "TRAILTRANSFER_POLICY_FILE")
 	setStr(&c.PolicyID, "TRAILTRANSFER_POLICY_ID")
 	setStr(&c.RcloneConfig, "TRAILTRANSFER_RCLONE_CONFIG")
@@ -118,6 +143,7 @@ func (c *Config) applyEnv() {
 	setStr(&c.SigningKey, "TRAILTRANSFER_SIGNING_KEY")
 	setInt(&c.HealthIntervalSeconds, "TRAILTRANSFER_HEALTH_INTERVAL_SECONDS")
 	setStr(&c.LogLevel, "TRAILTRANSFER_LOG_LEVEL")
+	return nil
 }
 
 func (c *Config) validate() error {
@@ -129,6 +155,9 @@ func (c *Config) validate() error {
 	}
 	if c.MQTT.Port <= 0 || c.MQTT.Port > 65535 {
 		return fmt.Errorf("mqtt port %d is invalid", c.MQTT.Port)
+	}
+	if _, err := c.TLSConfig(); err != nil {
+		return err
 	}
 	if c.PolicyFile == "" {
 		return fmt.Errorf("policy_file is required — the policy is the security boundary (TRAILTRANSFER_POLICY_FILE)")
@@ -145,9 +174,83 @@ func (c *Config) validate() error {
 	return nil
 }
 
-// BrokerURL returns the TCP broker address for the MQTT client.
+// BrokerURL returns the configured broker address and transport scheme.
 func (c *Config) BrokerURL() string {
-	return fmt.Sprintf("tcp://%s:%d", c.MQTT.Host, c.MQTT.Port)
+	scheme := "tcp"
+	if c.MQTT.TLS.Enabled {
+		scheme = "ssl"
+	}
+	return fmt.Sprintf("%s://%s:%d", scheme, c.MQTT.Host, c.MQTT.Port)
+}
+
+// TLSConfig builds the verified TLS configuration for the MQTT connection.
+// A configured CA file replaces, rather than extends, the system trust roots.
+func (c *Config) TLSConfig() (*tls.Config, error) {
+	if !c.MQTT.TLS.Enabled {
+		if c.MQTT.TLS.CAFile != "" || c.MQTT.TLS.AllowTLS12Fallback {
+			return nil, errors.New("mqtt.tls.ca_file and allow_tls12_fallback require mqtt.tls.enabled")
+		}
+		return nil, nil
+	}
+	if c.MQTT.Host == "" {
+		return nil, errors.New("mqtt host is required when TLS is enabled")
+	}
+
+	minVersion := uint16(tls.VersionTLS13)
+	if c.MQTT.TLS.AllowTLS12Fallback {
+		minVersion = tls.VersionTLS12
+	}
+	config := &tls.Config{
+		MinVersion: minVersion,
+		ServerName: c.MQTT.Host,
+	}
+	if c.MQTT.TLS.CAFile == "" {
+		return config, nil
+	}
+
+	caPEM, err := os.ReadFile(c.MQTT.TLS.CAFile)
+	if err != nil {
+		return nil, fmt.Errorf("read MQTT TLS CA file %q: %w", c.MQTT.TLS.CAFile, err)
+	}
+	roots, err := parseCABundle(caPEM)
+	if err != nil {
+		return nil, fmt.Errorf("MQTT TLS CA file %q: %w", c.MQTT.TLS.CAFile, err)
+	}
+	config.RootCAs = roots
+	return config, nil
+}
+
+// parseCABundle parses a PEM CA bundle strictly: every PEM block must be a
+// certificate that parses, and at least one is required. Text between the
+// blocks, such as comments in system bundles, is ignored. Unlike
+// AppendCertsFromPEM, a damaged block fails instead of being skipped.
+func parseCABundle(data []byte) (*x509.CertPool, error) {
+	pool := x509.NewCertPool()
+	certificates := 0
+	rest := data
+	for {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		certificates++
+		if block.Type != "CERTIFICATE" {
+			return nil, fmt.Errorf("PEM block %d is %q, not a CERTIFICATE", certificates, block.Type)
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("PEM block %d is not a valid certificate: %w", certificates, err)
+		}
+		pool.AddCert(cert)
+	}
+	if certificates == 0 {
+		return nil, errors.New("contains no certificates")
+	}
+	if begins := bytes.Count(data, []byte("-----BEGIN")); begins != certificates {
+		return nil, fmt.Errorf("contains %d PEM blocks but only %d could be decoded", begins, certificates)
+	}
+	return pool, nil
 }
 
 func (c *Config) base() string { return c.TopicPrefix + "/" + c.WorkerID }

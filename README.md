@@ -103,13 +103,13 @@ manager · an enterprise MFT suite · a cloud service.
 
 - **Container image** for linux/amd64 and linux/arm64, with rclone 1.76
   inside, running as `nonroot`:
-  `docker pull ghcr.io/rainergewalt/trailtransfer:0.1.5`. Mount config,
+  `docker pull ghcr.io/rainergewalt/trailtransfer:0.2.0`. Mount config,
   policy and `rclone.conf` under `/config` as `docker-compose.yaml` does.
 - **Go 1.26 or newer:**
   `go install github.com/RainerGewalt/trailtransfer/cmd/trailtransfer@latest`.
   Transfer jobs need `rclone` on the `PATH`; without it the worker starts,
   reports `rclone_available: false` and fails transfer jobs. A binary built
-  this way reports the module version, for example `0.1.5`.
+  this way reports the module version, for example `0.2.0`.
 - **From a clone:** `make build`, or `go build ./cmd/trailtransfer`.
 
 The GitHub release has no prebuilt binaries yet.
@@ -151,6 +151,47 @@ whose `payload` carries `command_hash`, `policy_version`, `policy_hash` and
 The walkthrough [How to trigger rclone transfers using MQTT](docs/how-to-trigger-rclone-transfers-using-mqtt.md)
 runs the published 0.1.4 images with Docker only and adds a refused target,
 a failed job, broker authentication with an ACL, and the limits.
+
+## MQTT over TLS
+
+MQTT TLS is optional and disabled by default, so existing broker configurations
+continue to use `tcp://` and port `1883`. To enable it, configure the broker's
+TLS port explicitly and set `mqtt.tls.enabled: true` (or
+`TRAILTRANSFER_MQTT_TLS_ENABLED=true`). The worker verifies the server
+certificate and the hostname in `mqtt.host`; it uses the system trust store
+unless `mqtt.tls.ca_file` (or `TRAILTRANSFER_MQTT_TLS_CA_FILE`) names a PEM CA
+bundle. A configured CA bundle replaces the system roots. TLS 1.3 is required
+by default; set `allow_tls12_fallback: true` only when the broker requires TLS
+1.2. A certificate that fails verification is never accepted: the worker logs
+each failed attempt (`mqtt TLS certificate verification failed`, with the
+broker URL and reason, never credentials) and keeps retrying over TLS at its
+usual intervals (every 5 seconds until the first connection, then reconnect
+backoff up to 60 seconds); it does not exit and never falls back to plaintext.
+An empty, unreadable or partly damaged CA bundle fails before connecting.
+`TRAILTRANSFER_MQTT_TLS_*` variables override YAML, an explicit `false` included.
+Existing MQTT username/password authentication remains available,
+but TLS does not replace broker authentication or topic ACLs. Client
+certificates (mTLS) are not supported.
+
+For example, extend `config/config.example.yaml` with:
+
+```yaml
+mqtt:
+  host: broker.example.net
+  port: 8883
+  tls:
+    enabled: true
+    # ca_file: /config/mqtt-ca.pem
+    allow_tls12_fallback: false
+```
+
+Set `mqtt.host` to a DNS name or IP address present in the broker certificate.
+MQTT TLS is available from v0.2.0. Use a broker listener that accepts TLS.
+Run `trailtransfer validate-config --config /config/config.yaml` to check
+the local configuration and CA file before starting the worker.
+The real-broker test suite is `make mqtt-tls-integration` and needs Docker
+Compose, Go, and cgo with a C compiler (for `-race`); `go test ./...` also
+runs Docker-free TLS wiring tests.
 
 ## Example command
 
@@ -307,9 +348,9 @@ under one `job_id`, and an interrupted job is not resumed.
 The policy's `max_parallel_jobs` bounds concurrency; a JCS hash chain
 (`content_hash`/`chain_hash`) links every outcome to the one before it.
 
-The worker connects to the broker over plain TCP; there is no TLS support in
-0.1.x. Run the broker on the same host or a trusted network segment, or reach
-it through a tunnel. [`SECURITY.md`](SECURITY.md) lists every threat with the
+Enable [MQTT TLS](#mqtt-over-tls) for remote brokers. For plaintext MQTT, run
+the broker on the same host or a trusted network segment, or use a tunnel.
+[`SECURITY.md`](SECURITY.md) lists every threat with the
 test that shows the protection, and the known limits;
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) describes the components.
 
@@ -330,6 +371,7 @@ not read or verify the TrailTransfer journal; that stays with
 go build ./cmd/trailtransfer
 go test ./...
 make negative-paths   # edge cases on a local Mosquitto and rclone, no Docker
+make mqtt-tls-integration  # MQTT TLS against a real Mosquitto; Docker, Go, cgo
 make first-use        # README and Quickstart from a fresh clone, see docs/TESTING.md
 ```
 
@@ -360,7 +402,8 @@ make first-use        # README and Quickstart from a fresh clone, see docs/TESTI
   (`gorilla/websocket`, GO-2026-6278); nothing else changed.
 - **v0.1.5** *(released 2026-12-04)* — stricter journal verification,
   rclone 1.76 in the container, and an end-to-end reference walkthrough.
-- **0.2.0** ([milestone](https://github.com/RainerGewalt/trailtransfer/milestone/1))
+- **v0.2.0** *(released 2026-12-05)* — opt-in server-authenticated MQTT TLS.
+- **Planned** ([milestone](https://github.com/RainerGewalt/trailtransfer/milestone/1))
   — a per-file transfer manifest as its own evidence record (#2); a
   public end-to-end demo between simulated systems with verification (#3);
   format 0.2 of trail-evidence (#4).

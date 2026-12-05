@@ -24,8 +24,9 @@ health loop on a real journal whose writes fail under a file-size limit
 (`internal/jobs/journal_failure_linux_test.go`, Linux only), and the command
 line itself (`cmd/trailtransfer/*_cli_test.go`), which re-executes the test
 binary as `trailtransfer verify` or `validate-config` so that flag parsing,
-output and exit codes are covered, not only the library underneath. Runs
-with `make test`; needs nothing.
+output and exit codes are covered, not only the library underneath, and
+the MQTT client's TLS wiring against an in-process TLS listener
+(`internal/mqtt/tls_wiring_test.go`). Runs with `make test`; needs nothing.
 
 **L3 Conformance.** TrailTransfer writes Trail Evidence Records. Its
 canonicalisation vectors live in `internal/evidence/testdata/vectors.json`
@@ -73,6 +74,36 @@ and journal. Two sets:
   the worker is killed during a transfer, stopped during a transfer, and
   restarted while the broker is away; a stand-in for rclone plays the
   transfer that is still running.
+  `make mqtt-tls-integration` (`scripts/mqtt-tls-integration.sh`) builds the
+  worker image and runs it against a pinned Mosquitto with certificates and a
+  password generated for the run; Docker assigns the host ports. Clients are
+  built from `config.Load`, `BrokerURL` and `TLSConfig`. The real worker
+  connects over TLS to the authenticated listener 8886 (`allow_anonymous
+  false`) with the valid username and password generated for the run. Before
+  any test client connects, the broker log must show its connection on port
+  8886 and the accepted username for its client id. Its capabilities, a
+  completed copy job and byte-exact output prove positive authentication and
+  job execution. A copy job completes over TLS with `mqtt.host` as an IP
+  address, and a DNS name connects too. An unknown CA, a certificate for
+  another host and an expired certificate fail with that cause; a plaintext
+  MQTT client is refused by the TLS-only listener, and a TLS client fails
+  against a plaintext-only listener without connecting; a wrong password is
+  refused with an MQTT authentication refusal after the TLS handshake. A
+  worker without the broker's CA logs the failed certificate check
+  repeatedly, keeps running, and its log does not contain its synthetic
+  password. After a broker restart the same authenticated worker process
+  reconnects over TLS to listener 8886; the second job is sent only once its
+  capabilities reappear on the restarted broker, and it completes as well.
+  TLS 1.2 is checked against a separate,
+  test-only listener on the same pinned Mosquitto 2 image: there
+  `tls_version tlsv1.2` only sets the minimum, and an OpenSSL config mounted
+  into that service alone (`OPENSSL_CONF`, MinProtocol and MaxProtocol
+  TLSv1.2) sets the maximum. A verified handshake must negotiate exactly
+  TLS 1.2, the TLS 1.3 default fails protocol negotiation and
+  `allow_tls12_fallback` connects. This is test infrastructure, not a
+  deployment recommendation. Needs Docker
+  Compose, Go, and cgo with a C compiler for `-race`; removes its
+  containers, built images and generated files when it exits.
 
 **L5 First use.** `make first-use` (`scripts/first-use.sh`) walks through the
 README and `docs/QUICKSTART.md` as a new user would and stops at the first
@@ -192,6 +223,7 @@ Recorded controls:
 - `make test`: all Go tests with the race detector (L1, L2, vectors of L3).
 - `make lint`: gofmt check and `go vet`.
 - `make negative-paths`: the edge-case scenarios of L4 without Docker.
+- `make mqtt-tls-integration`: the real-broker TLS scenario of L4.
 - `make first-use`: L3 to L5 against the committed `HEAD` from a fresh clone.
 - `make first-use RELEASE=x.y.z`: L3 to L5 against the published release.
 
