@@ -154,8 +154,9 @@ a failed job, broker authentication with an ACL, and the limits.
 
 ## MQTT over TLS
 
-MQTT TLS is optional and disabled by default, so existing broker configurations
-continue to use `tcp://` and port `1883`. To enable it, configure the broker's
+MQTT TLS is optional and disabled by default. Existing plaintext broker
+configurations keep their configured port, which defaults to `1883`. To enable
+TLS, configure the broker's
 TLS port explicitly and set `mqtt.tls.enabled: true` (or
 `TRAILTRANSFER_MQTT_TLS_ENABLED=true`). The worker verifies the server
 certificate and the hostname in `mqtt.host`; it uses the system trust store
