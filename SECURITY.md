@@ -4,9 +4,9 @@ TrailTransfer moves files on edge and IIoT systems on commands it receives
 over MQTT. Those commands are its threat surface, and the design treats them
 as untrusted. This page says what the worker does about each threat, which
 test shows it, and where the protection ends. It describes release
-0.1.5; an earlier release lacks the protections that
+0.2.0; an earlier release lacks the protections that
 [`CHANGELOG.md`](CHANGELOG.md) lists for the versions after it.
-Changes under `Unreleased` are not part of 0.1.5.
+Changes under `Unreleased` are not part of 0.2.0.
 
 ## Who can send commands
 
@@ -56,12 +56,20 @@ or a compromised sender can do.
 
 ## Known limits
 
-- **No TLS to the broker.** The worker connects over plain TCP
-  (`tcp://host:port`). User name, password, commands and results cross the
-  network unencrypted, and a broker that offers only TLS cannot be reached.
-  Run the broker on the same host or in the same trusted network segment, or
-  reach a remote broker through a tunnel (for example WireGuard or SSH port
-  forwarding).
+- **MQTT TLS is opt-in from v0.2.0.** TLS
+  is enabled with `mqtt.tls.enabled`; existing configurations remain on plaintext
+  `tcp://host:port` unless changed. When enabled, the worker requires TLS 1.3
+  by default, verifies the server certificate chain and the hostname in
+  `mqtt.host`, and can use a configured PEM CA bundle instead of system roots.
+  A certificate that fails verification is never accepted; the worker logs
+  every failed attempt and keeps retrying over TLS with its usual retry and
+  reconnect intervals instead of exiting. There is no plaintext fallback. TLS
+  1.2 can be permitted only with the explicit `allow_tls12_fallback` setting.
+- **TLS does not authenticate the MQTT client.** Existing username/password
+  authentication and broker topic ACLs remain necessary. Client certificates
+  (mTLS), certificate revocation checks and dynamic certificate reload are not
+  implemented. With TLS disabled, broker credentials and MQTT traffic are
+  unencrypted; use a trusted network or a tunnel until TLS is enabled.
 - **Deduplication across restarts needs the journal.** Without
   `evidence_journal`, and for `job_id`s in a journal that was rotated away,
   a command that is delivered again runs again.
@@ -96,11 +104,11 @@ or a compromised sender can do.
 
 - Require broker authentication and an ACL that lets only authorised senders
   publish to `…/commands` and only the worker publish to its own topics.
-- Keep broker traffic on the host or a trusted segment, or tunnel it (see
-  "No TLS to the broker").
+- Enable MQTT TLS for remote brokers and deploy a certificate whose identity
+  matches `mqtt.host`; keep broker authentication and topic ACLs enabled.
 - Pin the rclone version you deploy. It is not reported in capabilities or
-  results; the 0.1.5 image ships rclone 1.76. The 0.1.4 image ships rclone
-  1.68.2.
+  results; the 0.2.0 and 0.1.5 images ship rclone 1.76. The 0.1.4 image
+  ships rclone 1.68.2.
 - Mount `/config` and the source data read-only and give the worker only the
   directories its policy names.
 - The Docker Compose demo is for a local evaluation only: it publishes an

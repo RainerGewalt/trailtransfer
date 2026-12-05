@@ -1,0 +1,124 @@
+# Ephemeral stack for scripts/mqtt-tls-integration.sh, not a deployment
+# example. Docker assigns the host ports; the script reads them with
+# "docker compose port".
+services:
+  mqtt:
+    image: &mosquitto-image eclipse-mosquitto:2@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
+    user: "${TRAILTRANSFER_MQTT_TLS_TEST_UID:?set the current uid}:${TRAILTRANSFER_MQTT_TLS_TEST_GID:?set the current gid}"
+    ports:
+      - "127.0.0.1::8883"
+      - "127.0.0.1::8884"
+      - "127.0.0.1::8885"
+      - "127.0.0.1::8886"
+      - "127.0.0.1::1883"
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/certs/server.crt:/mosquitto/certs/server.crt:ro
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/certs/server.key:/mosquitto/certs/server.key:ro
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/certs/expired.crt:/mosquitto/certs/expired.crt:ro
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/certs/expired.key:/mosquitto/certs/expired.key:ro
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/certs/wronghost.crt:/mosquitto/certs/wronghost.crt:ro
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/certs/wronghost.key:/mosquitto/certs/wronghost.key:ro
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/auth:/mosquitto/auth
+
+  # Test-only TLS 1.2 broker on the same pinned Mosquitto 2 image. In
+  # Mosquitto 2, tls_version tlsv1.2 sets only the minimum; the OpenSSL config
+  # mounted here, and given to this service alone through OPENSSL_CONF, sets
+  # the maximum to TLS 1.2. It exists for the TLS 1.2 check and is not a
+  # deployment recommendation.
+  mqtt-tls12:
+    image: *mosquitto-image
+    user: "${TRAILTRANSFER_MQTT_TLS_TEST_UID:?set the current uid}:${TRAILTRANSFER_MQTT_TLS_TEST_GID:?set the current gid}"
+    environment:
+      OPENSSL_CONF: /mosquitto/config/openssl-tls12.cnf
+    ports:
+      - "127.0.0.1::8883"
+    volumes:
+      - ./mosquitto-tls12.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./openssl-tls12.cnf:/mosquitto/config/openssl-tls12.cnf:ro
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/certs/server.crt:/mosquitto/certs/server.crt:ro
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/certs/server.key:/mosquitto/certs/server.key:ro
+
+  worker:
+    build:
+      context: ../../..
+      args:
+        VERSION: tls-integration
+    depends_on:
+      - mqtt
+    environment:
+      TRAILTRANSFER_WORKER_ID: tls-test
+      TRAILTRANSFER_MQTT_HOST: mqtt
+      TRAILTRANSFER_MQTT_PORT: "8886"
+      TRAILTRANSFER_MQTT_TLS_ENABLED: "true"
+      TRAILTRANSFER_MQTT_TLS_CA_FILE: /certs/ca.crt
+      TRAILTRANSFER_MQTT_USERNAME: ${TRAILTRANSFER_MQTT_TLS_TEST_USERNAME:?set the synthetic TLS test user name}
+      TRAILTRANSFER_MQTT_PASSWORD: ${TRAILTRANSFER_MQTT_TLS_TEST_PASSWORD:?set the synthetic TLS test password}
+      TRAILTRANSFER_POLICY_FILE: /config/worker-policy.yaml
+      TRAILTRANSFER_RCLONE_CONFIG: /config/rclone.conf
+      TRAILTRANSFER_EVIDENCE_JOURNAL: /data/evidence/journal.jsonl
+      TRAILTRANSFER_HEALTH_INTERVAL_SECONDS: "1"
+      TRAILTRANSFER_LOG_LEVEL: info
+    volumes:
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/certs/ca.crt:/certs/ca.crt:ro
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/worker-policy.yaml:/config/worker-policy.yaml:ro
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/rclone.conf:/config/rclone.conf:ro
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/input:/data/input:ro
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/output:/data/output
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/evidence:/data/evidence
+
+  # Does not trust the broker's CA: it must log every failed certificate
+  # check, keep retrying over TLS and never log its synthetic password.
+  worker-untrusted:
+    profiles: ["untrusted"]
+    build:
+      context: ../../..
+      args:
+        VERSION: tls-integration
+    depends_on:
+      - mqtt
+    environment:
+      TRAILTRANSFER_WORKER_ID: tls-untrusted
+      TRAILTRANSFER_MQTT_HOST: mqtt
+      TRAILTRANSFER_MQTT_PORT: "8883"
+      TRAILTRANSFER_MQTT_USERNAME: "${TRAILTRANSFER_MQTT_TLS_TEST_USERNAME:?set the synthetic user name}"
+      TRAILTRANSFER_MQTT_PASSWORD: "${TRAILTRANSFER_MQTT_TLS_TEST_PASSWORD:?set the synthetic password}"
+      TRAILTRANSFER_MQTT_TLS_ENABLED: "true"
+      TRAILTRANSFER_MQTT_TLS_CA_FILE: /certs/unknown-ca.crt
+      TRAILTRANSFER_POLICY_FILE: /config/worker-policy.yaml
+      TRAILTRANSFER_RCLONE_CONFIG: /config/rclone.conf
+      TRAILTRANSFER_LOG_LEVEL: info
+    volumes:
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/certs/unknown-ca.crt:/certs/unknown-ca.crt:ro
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/worker-policy-untrusted.yaml:/config/worker-policy.yaml:ro
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/rclone.conf:/config/rclone.conf:ro
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/input:/data/input:ro
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/output:/data/output:ro
+
+  # Trusts the broker's CA but presents a wrong synthetic password on the
+  # password listener: the broker must refuse it, and no password may be logged.
+  worker-badauth:
+    profiles: ["untrusted"]
+    build:
+      context: ../../..
+      args:
+        VERSION: tls-integration
+    depends_on:
+      - mqtt
+    environment:
+      TRAILTRANSFER_WORKER_ID: tls-badauth
+      TRAILTRANSFER_MQTT_HOST: mqtt
+      TRAILTRANSFER_MQTT_PORT: "8886"
+      TRAILTRANSFER_MQTT_USERNAME: "${TRAILTRANSFER_MQTT_TLS_TEST_USERNAME:?set the synthetic user name}"
+      TRAILTRANSFER_MQTT_PASSWORD: "${TRAILTRANSFER_MQTT_TLS_TEST_WRONG_PASSWORD:?set the wrong synthetic password}"
+      TRAILTRANSFER_MQTT_TLS_ENABLED: "true"
+      TRAILTRANSFER_MQTT_TLS_CA_FILE: /certs/ca.crt
+      TRAILTRANSFER_POLICY_FILE: /config/worker-policy.yaml
+      TRAILTRANSFER_RCLONE_CONFIG: /config/rclone.conf
+      TRAILTRANSFER_LOG_LEVEL: info
+    volumes:
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/certs/ca.crt:/certs/ca.crt:ro
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/worker-policy-badauth.yaml:/config/worker-policy.yaml:ro
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/rclone.conf:/config/rclone.conf:ro
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/input:/data/input:ro
+      - ${TRAILTRANSFER_MQTT_TLS_TEST_DIR:?set the TLS test directory}/output:/data/output:ro

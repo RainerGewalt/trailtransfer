@@ -10,6 +10,12 @@ mqtt:
   username: ""
   password: ""
   keep_alive_seconds: 30
+  tls:
+    enabled: false
+    # Optional PEM CA bundle; replaces the system trust roots when set.
+    # ca_file: /config/mqtt-ca.pem
+    # TLS 1.2 is accepted only when this is explicitly enabled.
+    allow_tls12_fallback: false
 
 # Paths are inside the container (see the volumes in docker-compose.yaml).
 # Copy the *.example files to these names, or point at the *.example files.

@@ -340,6 +340,22 @@ func TestCancelIsNotInterrupted(t *testing.T) {
 	dir := t.TempDir()
 	r := newBlockingRunner()
 	p := startProcess(t, dir, r)
+	// Registered after t.TempDir, so it runs before the directory is
+	// removed: cancel active jobs, then wait until job cleanup has finished.
+	t.Cleanup(func() {
+		p.mgr.Shutdown(10 * time.Second)
+		done := make(chan struct{})
+		go func() {
+			p.mgr.wg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("job goroutines still running 10s after shutdown; waiting for them to finish")
+			<-done
+		}
+	})
 	p.mgr.Handle(cmdFor("job-c"))
 	<-r.started
 	p.mgr.Handle([]byte(`{"job_id":"c-1","action":"cancel","target_job_id":"job-c"}`))

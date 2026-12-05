@@ -140,14 +140,23 @@ func cmdRun(args []string) {
 		Version:   version.String(),
 	})
 
+	tlsConfig, err := cfg.TLSConfig()
+	if err != nil {
+		fatal(fmt.Errorf("mqtt TLS: %w", err))
+	}
 	client := mqtt.New(mqtt.Options{
 		Broker:     cfg.BrokerURL(),
 		ClientID:   "trailtransfer-" + cfg.WorkerID,
 		Username:   cfg.MQTT.Username,
 		Password:   cfg.MQTT.Password,
 		KeepAlive:  time.Duration(cfg.MQTT.KeepAliveSeconds) * time.Second,
+		TLSConfig:  tlsConfig,
 		LWTTopic:   cfg.HealthTopic(),
 		LWTPayload: lwt,
+	})
+	client.OnConnectError(func(err error) {
+		// Logged on every failed TLS attempt; retries stay on TLS only.
+		log.Error(mqtt.DescribeConnectError(err), "broker", cfg.BrokerURL(), "error", err)
 	})
 
 	pub := events.NewPublisher(client, cfg, version.String(), sealer)

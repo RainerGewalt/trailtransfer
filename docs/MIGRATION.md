@@ -106,3 +106,13 @@ canonical unsigned decimal strings. It now rejects ambiguous or malformed
 records that older versions could accept. If verification fails after an
 upgrade, preserve the original journal and inspect the reported record and
 error against the [evidence model](EVIDENCE_MODEL.md).
+
+## Upgrading the MQTT transport to v0.2.0
+
+The existing plaintext configuration still works after upgrading. For TLS,
+prepare the broker's TLS listener and certificate first. Set `mqtt.host` to
+a name or address on the certificate and set `mqtt.port` to the TLS listener.
+Enable `mqtt.tls.enabled` and supply `mqtt.tls.ca_file` if the certificate is
+signed by a private CA. Run `trailtransfer validate-config` with the worker's
+configuration before starting it. Keep broker credentials and topic ACLs in
+place. See [MQTT over TLS](../README.md#mqtt-over-tls) for the full settings.

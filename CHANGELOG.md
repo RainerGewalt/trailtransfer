@@ -7,6 +7,18 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-05
+
+### Added
+
+- Optional native MQTT TLS with server certificate and hostname verification,
+  system roots or an operator-provided CA bundle, TLS 1.3 by default, and an
+  explicit option to permit TLS 1.2. TLS remains disabled by default for
+  compatibility; mTLS is not included. Failed TLS attempts are logged and
+  retried over TLS only; there is no plaintext fallback. A CA bundle with a
+  damaged or non-certificate PEM block is refused, and a broker scheme that
+  does not match the TLS setting stops the connection.
+
 ## [0.1.5] - 2026-12-04
 
 ### Changed
@@ -402,7 +414,8 @@ First release of TrailTransfer, the Go successor of FileFlux.
   trusted time and key management remain operator responsibilities. No GxP,
   Part 11 or certification claim is made.
 
-[Unreleased]: https://github.com/RainerGewalt/trailtransfer/compare/v0.1.5...HEAD
+[Unreleased]: https://github.com/RainerGewalt/trailtransfer/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/RainerGewalt/trailtransfer/compare/v0.1.5...v0.2.0
 [0.1.5]: https://github.com/RainerGewalt/trailtransfer/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/RainerGewalt/trailtransfer/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/RainerGewalt/trailtransfer/compare/v0.1.2...v0.1.3
