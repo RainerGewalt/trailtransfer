@@ -80,27 +80,6 @@ func VerifySignature(pub ed25519.PublicKey, chainHash string, sig *Signature) er
 	return nil
 }
 
-// LoadPublicKey reads a PEM PKIX Ed25519 public key.
-func LoadPublicKey(path string) (ed25519.PublicKey, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	blk, _ := pem.Decode(raw)
-	if blk == nil {
-		return nil, fmt.Errorf("no PEM block in %q", path)
-	}
-	key, err := x509.ParsePKIXPublicKey(blk.Bytes)
-	if err != nil {
-		return nil, err
-	}
-	pub, ok := key.(ed25519.PublicKey)
-	if !ok {
-		return nil, fmt.Errorf("key in %q is not an ed25519 public key", path)
-	}
-	return pub, nil
-}
-
 // GenerateKeyPair returns a fresh Ed25519 key pair as PEM (PKCS#8 / PKIX).
 func GenerateKeyPair() (privPEM, pubPEM []byte, keyID string, err error) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)

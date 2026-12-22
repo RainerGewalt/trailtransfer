@@ -71,8 +71,14 @@ func NewSealer(opts Options) (*Sealer, error) {
 	if pol == (Policy{}) {
 		pol = NoPolicy
 	}
+	// The specification requires a non-empty producer.version. A record
+	// without one would be sealed and then fail verification.
+	producerVersion := opts.ProducerVersion
+	if producerVersion == "" {
+		producerVersion = "dev"
+	}
 	s := &Sealer{
-		producer:       Producer{Kind: ProducerTransferWorker, ID: opts.ProducerID, Version: opts.ProducerVersion},
+		producer:       Producer{Kind: ProducerTransferWorker, ID: opts.ProducerID, Version: producerVersion},
 		policy:         pol,
 		timeSource:     TimeSourceSystem,
 		lastHash:       GenesisHash,
@@ -127,9 +133,11 @@ func (s *Sealer) recover(path string) error {
 		if len(ln) == 0 {
 			continue
 		}
+		// seq may be the decimal string of format 0.2 or the JSON number
+		// that TrailTransfer 0.2.0 and earlier wrote.
 		var tail struct {
-			Seq       uint64 `json:"seq"`
-			ChainHash string `json:"chain_hash"`
+			Seq       optionalSeq `json:"seq"`
+			ChainHash string      `json:"chain_hash"`
 		}
 		if err := json.Unmarshal(ln, &tail); err != nil {
 			return fmt.Errorf("evidence journal %q: unreadable line: %w", path, err)
@@ -137,11 +145,11 @@ func (s *Sealer) recover(path string) error {
 		if tail.ChainHash == "" {
 			return fmt.Errorf("evidence journal %q: line without chain_hash", path)
 		}
-		if tail.Seq == ^uint64(0) {
-			s.nextSeq = tail.Seq
+		if last := uint64(tail.Seq); last == MaxSeq {
+			s.nextSeq = last
 			s.sequenceExhausted = true
 		} else {
-			s.nextSeq = tail.Seq + 1
+			s.nextSeq = last + 1
 		}
 		s.lastHash = tail.ChainHash
 	}
@@ -256,7 +264,7 @@ func (s *Sealer) Seal(eventType, jobID string, payload any, actor *Actor) (json.
 			return nil, s.failed
 		}
 	}
-	if rec.Seq == ^uint64(0) {
+	if rec.Seq == MaxSeq {
 		s.sequenceExhausted = true
 	} else {
 		s.nextSeq = rec.Seq + 1

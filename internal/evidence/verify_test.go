@@ -2,12 +2,16 @@ package evidence
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+
+	reference "github.com/RainerGewalt/trail-evidence/go/evidence"
 )
 
 // mutate decodes record i of the journal, lets fn change it, re-encodes it
@@ -36,10 +40,16 @@ func reseal(t *testing.T, path string, i int, fn func(r *Record)) {
 	})
 }
 
+// verifyReader is Verify for records held in memory.
+func verifyReader(r io.Reader, pub ed25519.PublicKey) (VerifyReport, error) {
+	rep := VerifyReport{reference.VerifyStream(r, reference.Options{PublicKey: pub, RequireSignatures: pub != nil})}
+	return rep, rep.Err()
+}
+
 func codes(rep VerifyReport) string {
 	var b strings.Builder
 	for _, f := range rep.Findings {
-		b.WriteString(f.Code)
+		b.WriteString(f.Class)
 		b.WriteString(" ")
 	}
 	return b.String()
@@ -52,18 +62,22 @@ func TestVerifyIntactChain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !rep.OK || rep.Entries != 5 || rep.Restarts != 1 || rep.Count(CodeRestart) != 1 || len(rep.Findings) != 1 {
+	if !rep.OK || rep.Records != 5 || rep.Restarts != 1 || rep.Count(CodeRestart) != 1 || len(rep.Findings) != 1 {
 		t.Fatalf("expected OK with exactly the genesis restart, got %+v", rep)
 	}
 }
 
-func TestVerifyEmptyJournalIsOK(t *testing.T) {
+func TestVerifyEmptyJournalIsIncomplete(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.jsonl")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	rep, _ := Verify(path, nil)
-	if !rep.OK || rep.Entries != 0 {
+	// Also with allow-incomplete: an empty file shows nothing about any record.
+	rep, err := VerifyWith(path, VerifyOptions{AllowIncomplete: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.OK || rep.Verdict != "incomplete" || rep.ExitCode() != 3 || rep.Records != 0 {
 		t.Fatalf("empty journal: %+v", rep)
 	}
 }
@@ -76,10 +90,12 @@ func TestVerifyHashMismatchOnPayloadTamper(t *testing.T) {
 	os.WriteFile(path, data, 0o600)
 
 	rep, _ := Verify(path, nil)
-	if rep.OK || rep.Count(CodeHashMismatch) != 1 || rep.Count(CodeChainBreak) != 0 {
-		t.Fatalf("payload tamper must be exactly one hash_mismatch: %+v %s", rep, codes(rep))
+	// content_hash no longer matches the payload, and chain_hash no longer
+	// matches the core built from the recomputed content_hash.
+	if rep.OK || rep.Verdict != "invalid" || rep.Count(CodeHashMismatch) != 2 || rep.Count(CodeChainBreak) != 0 {
+		t.Fatalf("payload tamper must be two hash_mismatch findings on one record: %+v %s", rep, codes(rep))
 	}
-	if rep.Findings[1].Seq != 1 || !strings.Contains(rep.Findings[1].Message, "content_hash") {
+	if rep.Findings[1].Seq == nil || *rep.Findings[1].Seq != 1 || !strings.Contains(rep.Findings[1].Message, "content_hash") {
 		t.Fatalf("finding must name the record and the content hash: %+v", rep.Findings)
 	}
 }
@@ -98,18 +114,20 @@ func TestVerifyHashMismatchOnCoreTamper(t *testing.T) {
 	}
 }
 
-func TestVerifyChainBreakAndSeqGapOnDeletion(t *testing.T) {
+func TestVerifyDeletedRecordMakesTheJournalIncomplete(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.jsonl")
 	sealN(t, path, 4)
 	lines := readRecords(t, path)
 	writeRecords(t, path, [][]byte{lines[0], lines[1], lines[3]}) // drop seq 2
 
 	rep, _ := Verify(path, nil)
-	if rep.OK || rep.Count(CodeChainBreak) != 1 || rep.Count(CodeSeqGap) != 1 || rep.Count(CodeHashMismatch) != 0 {
-		t.Fatalf("a removed record is one chain_break plus one seq_gap: %+v %s", rep, codes(rep))
+	if rep.OK || rep.Verdict != "incomplete" || rep.ExitCode() != 3 || rep.States.Unknown != 1 ||
+		rep.Count(CodeSeqGap) != 1 || rep.Errors != 0 {
+		t.Fatalf("a removed record makes its successor unknown: %+v %s", rep, codes(rep))
 	}
-	if rep.Entries != 3 {
-		t.Fatalf("entries %d", rep.Entries)
+	rep, _ = VerifyWith(path, VerifyOptions{AllowIncomplete: true})
+	if !rep.OK || rep.Verdict != "incomplete" || rep.ExitCode() != 0 || rep.States.Unknown != 1 {
+		t.Fatalf("allow-incomplete changes what passes, not the state: %+v", rep)
 	}
 }
 
@@ -120,21 +138,26 @@ func TestVerifyChainBreakOnReorder(t *testing.T) {
 	writeRecords(t, path, [][]byte{lines[0], lines[2], lines[1]})
 
 	rep, _ := Verify(path, nil)
-	if rep.OK || rep.Count(CodeChainBreak) != 2 || rep.Count(CodeSeqGap) != 2 {
-		t.Fatalf("reordering two records breaks both links: %+v %s", rep, codes(rep))
+	// seq 2 comes early (its predecessor is not there yet), then seq 1 goes
+	// back behind it.
+	if rep.OK || rep.Verdict != "invalid" || rep.Count(CodeSeqGap) != 1 ||
+		rep.Count(CodeChainBreak) != 1 || rep.Count(CodeSeqMismatch) != 1 {
+		t.Fatalf("reordering two records must be invalid: %+v %s", rep, codes(rep))
 	}
 }
 
-func TestVerifySeqGapWithoutHashBreak(t *testing.T) {
+func TestVerifySeqMismatchWithoutHashBreak(t *testing.T) {
 	// A gap whose links were re-sealed by someone holding the journal: seq
-	// jumps but prev_hash is consistent. Only seq_gap must fire.
+	// jumps but prev_hash is consistent. That says nothing is missing and a
+	// record is, so it is wrong, not merely incomplete.
 	path := filepath.Join(t.TempDir(), "journal.jsonl")
 	sealN(t, path, 3)
 	reseal(t, path, 2, func(r *Record) { r.Seq = 7 })
 
-	rep, _ := Verify(path, nil)
-	if rep.OK || rep.Count(CodeSeqGap) != 1 || rep.Count(CodeChainBreak) != 0 || rep.Count(CodeHashMismatch) != 0 {
-		t.Fatalf("expected exactly one seq_gap: %+v %s", rep, codes(rep))
+	rep, _ := VerifyWith(path, VerifyOptions{AllowIncomplete: true})
+	if rep.OK || rep.Verdict != "invalid" || rep.Count(CodeSeqMismatch) != 1 ||
+		rep.Count(CodeSeqGap) != 0 || rep.Count(CodeChainBreak) != 0 || rep.Count(CodeHashMismatch) != 0 {
+		t.Fatalf("expected exactly one seq_mismatch: %+v %s", rep, codes(rep))
 	}
 }
 
@@ -145,8 +168,9 @@ func TestVerifyDoesNotCascadeAfterABreak(t *testing.T) {
 	writeRecords(t, path, append(lines[:2], lines[3:]...)) // drop one in the middle
 
 	rep, _ := Verify(path, nil)
-	if rep.Count(CodeChainBreak) != 1 || rep.Count(CodeSeqGap) != 1 {
-		t.Fatalf("records after the break are intact and must not be reported: %+v %s", rep, codes(rep))
+	if rep.Count(CodeSeqGap) != 1 || rep.Count(CodeAfterUnknown) != 1 || rep.Errors != 0 ||
+		rep.States.Unknown != 1 || rep.States.Valid != 4 {
+		t.Fatalf("records after the gap are intact and must not be reported: %+v %s", rep, codes(rep))
 	}
 }
 
@@ -166,13 +190,33 @@ func TestVerifyRestartWithWrongAnchorIsABreak(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.jsonl")
 	sealN(t, path, 2)
 	sealN(t, path, 1)
-	// Forge the restart record so that it anchors at genesis instead of the
-	// real predecessor: a whole segment is being hidden.
-	reseal(t, path, 2, func(r *Record) { r.AnchorHash = GenesisHash; r.PrevHash = GenesisHash })
+	// The restart record anchors at a hash that is neither the last record
+	// before it nor genesis.
+	other := "sha256:" + strings.Repeat("ab", 32)
+	reseal(t, path, 2, func(r *Record) { r.AnchorHash = other; r.PrevHash = other })
 
 	rep, _ := Verify(path, nil)
 	if rep.OK || rep.Count(CodeChainBreak) != 1 || rep.Count(CodeRestart) != 2 {
 		t.Fatalf("a restart that does not continue the file is a chain_break: %+v %s", rep, codes(rep))
+	}
+}
+
+// The specification accepts a restart anchored at genesis: the producer says
+// that it knew no predecessor. In an unsigned journal this gives a forger
+// nothing: whoever can re-seal the restart record can also anchor it at the
+// record that is left before it.
+func TestVerifyRestartAnchoredAtGenesisIsANotice(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal.jsonl")
+	sealN(t, path, 2)
+	sealN(t, path, 1)
+	reseal(t, path, 2, func(r *Record) { r.AnchorHash = GenesisHash; r.PrevHash = GenesisHash })
+
+	rep, _ := Verify(path, nil)
+	if !rep.OK || rep.Count(CodeRestart) != 2 || !strings.Contains(codes(rep), CodeRestart) {
+		t.Fatalf("%+v %s", rep, codes(rep))
+	}
+	if !strings.Contains(rep.Findings[1].Message, "anchor unknown: genesis") {
+		t.Fatalf("the notice must say that the anchor is unknown: %+v", rep.Findings)
 	}
 }
 
@@ -183,8 +227,8 @@ func TestVerifyRestartPrevHashMustEqualAnchor(t *testing.T) {
 	reseal(t, path, 1, func(r *Record) { r.PrevHash = GenesisHash }) // anchor stays correct
 
 	rep, _ := Verify(path, nil)
-	if rep.OK || rep.Count(CodeChainBreak) != 1 {
-		t.Fatalf("prev_hash != anchor_hash on a restart is a chain_break: %+v %s", rep, codes(rep))
+	if rep.OK || rep.Count(CodeSchemaInvalid) != 1 || !strings.Contains(codes(rep), CodeSchemaInvalid) {
+		t.Fatalf("prev_hash != anchor_hash on a restart is schema_invalid: %+v %s", rep, codes(rep))
 	}
 }
 
@@ -202,7 +246,6 @@ func TestVerifyRestartAllowsAnySeq(t *testing.T) {
 
 func TestVerifySchemaInvalid(t *testing.T) {
 	cases := map[string]func(r *Record){
-		"wrong schema":      func(r *Record) { r.Schema = "trail.evidence/2" },
 		"bad producer kind": func(r *Record) { r.Producer.Kind = "worker" },
 		"bad event type":    func(r *Record) { r.EventType = "result" },
 		"bad time source":   func(r *Record) { r.Time.Source = "wallclock" },
@@ -220,9 +263,6 @@ func TestVerifySchemaInvalid(t *testing.T) {
 			rep, _ := Verify(path, nil)
 			if rep.OK || rep.Count(CodeSchemaInvalid) == 0 {
 				t.Fatalf("%s must be schema_invalid: %+v %s", name, rep, codes(rep))
-			}
-			if rep.Count(CodeHashMismatch) != 0 {
-				t.Fatalf("%s: hashes of a schema-invalid record are not judged: %s", name, codes(rep))
 			}
 		})
 	}
@@ -251,10 +291,10 @@ func TestVerifyInvalidJSONLine(t *testing.T) {
 	writeRecords(t, path, [][]byte{lines[0], []byte(`{"schema": `), lines[1]})
 
 	rep, _ := Verify(path, nil)
-	if rep.OK || rep.Count(CodeSchemaInvalid) != 1 || rep.Entries != 3 {
+	if rep.OK || rep.Count(CodeSchemaInvalid) != 1 || rep.Records != 3 {
 		t.Fatalf("%+v %s", rep, codes(rep))
 	}
-	if rep.Findings[1].Seq != -1 {
+	if rep.Findings[1].Seq != nil {
 		t.Fatalf("unreadable record has no seq: %+v", rep.Findings[1])
 	}
 }
@@ -265,18 +305,20 @@ func TestVerifyLegacyEnvelopeIsSchemaInvalid(t *testing.T) {
 	os.WriteFile(path, []byte(legacy+"\n"), 0o600)
 
 	rep, _ := Verify(path, nil)
-	if rep.OK || rep.Count(CodeSchemaInvalid) != 1 || !strings.Contains(rep.Findings[0].Message, "pre-release") {
+	if rep.OK || rep.Count(CodeSchemaInvalid) != 1 || !strings.Contains(rep.Findings[0].Message, `unknown member "schema_version"`) {
 		t.Fatalf("%+v", rep)
 	}
 }
 
-func TestVerifyStreamIDChangeIsABreak(t *testing.T) {
+func TestVerifyStreamIDChangeWithoutRestartIsNotAccepted(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.jsonl")
 	sealN(t, path, 2)
 	reseal(t, path, 1, func(r *Record) { r.StreamID = "worker-02" })
 
+	// A journal may hold several streams. The moved record is then the start
+	// of a stream whose predecessor is not there.
 	rep, _ := Verify(path, nil)
-	if rep.OK || rep.Count(CodeChainBreak) != 1 {
+	if rep.OK || rep.Verdict != "incomplete" || rep.States.Unknown != 1 || len(rep.Streams) != 2 {
 		t.Fatalf("%+v %s", rep, codes(rep))
 	}
 }
@@ -334,18 +376,18 @@ func TestVerifyRejectsNonObjectContext(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "journal.jsonl")
 			sealN(t, path, 1)
 			line := addTopLevelMember(t, readRecords(t, path)[0], []byte(`"context"`), []byte(context))
-			rep, err := VerifyReader(bytes.NewReader(append(line, '\n')), nil)
+			rep, err := verifyReader(bytes.NewReader(append(line, '\n')), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if rep.OK || rep.Count(CodeSchemaInvalid) == 0 || rep.Count(CodeHashMismatch) != 0 {
-				t.Fatalf("non-object context %s must be rejected before hash checks: %+v", context, rep)
+				t.Fatalf("non-object context %s must be rejected: %+v", context, rep)
 			}
 		})
 	}
 }
 
-func TestRecordMarshalKeepsLegacyNumericSequence(t *testing.T) {
+func TestRecordMarshalWritesDecimalStringSequence(t *testing.T) {
 	encoded, err := json.Marshal(Record{Seq: 7})
 	if err != nil {
 		t.Fatal(err)
@@ -354,8 +396,8 @@ func TestRecordMarshalKeepsLegacyNumericSequence(t *testing.T) {
 	if err := json.Unmarshal(encoded, &members); err != nil {
 		t.Fatal(err)
 	}
-	if string(members["seq"]) != "7" {
-		t.Fatalf("sealed output changed its seq representation: %s", members["seq"])
+	if string(members["seq"]) != `"7"` {
+		t.Fatalf("seq must be written as a decimal string: %s", members["seq"])
 	}
 	if _, ok := members["profile"]; ok {
 		t.Fatalf("empty optional profile unexpectedly changed sealed output: %s", encoded)
@@ -369,12 +411,12 @@ func TestVerifyRejectsUnknownTopLevelMembers(t *testing.T) {
 			sealN(t, path, 1)
 			line := readRecords(t, path)[0]
 			line = addTopLevelMember(t, line, []byte(strconv.Quote(key)), []byte(`true`))
-			rep, err := VerifyReader(bytes.NewReader(append(line, '\n')), nil)
+			rep, err := verifyReader(bytes.NewReader(append(line, '\n')), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if rep.OK || rep.Count(CodeSchemaInvalid) == 0 || rep.Count(CodeHashMismatch) != 0 {
-				t.Fatalf("unknown member %q must be rejected as schema_invalid before hash checks: %+v", key, rep)
+				t.Fatalf("unknown member %q must be rejected as schema_invalid: %+v", key, rep)
 			}
 		})
 	}
@@ -410,12 +452,12 @@ func TestVerifyRejectsUnknownTypedObjectMembers(t *testing.T) {
 					t.Fatal("test alias must be accepted by Go's case-insensitive field matching")
 				}
 			}
-			rep, err := VerifyReader(bytes.NewReader(append(line, '\n')), nil)
+			rep, err := verifyReader(bytes.NewReader(append(line, '\n')), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if rep.OK || rep.Count(CodeSchemaInvalid) == 0 || rep.Count(CodeHashMismatch) != 0 {
-				t.Fatalf("unknown %s member %q must be rejected before hash checks: %+v", tc.object, tc.member, rep)
+				t.Fatalf("unknown %s member %q must be rejected: %+v", tc.object, tc.member, rep)
 			}
 			found := false
 			for _, finding := range rep.Findings {
@@ -451,12 +493,12 @@ func TestVerifyRejectsNullEnvelopeAndTypedMembers(t *testing.T) {
 			} else {
 				line = addNestedMember(t, line, tc.object, tc.member, []byte(`null`))
 			}
-			rep, err := VerifyReader(bytes.NewReader(append(line, '\n')), nil)
+			rep, err := verifyReader(bytes.NewReader(append(line, '\n')), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if rep.OK || rep.Count(CodeSchemaInvalid) == 0 || rep.Count(CodeHashMismatch) != 0 {
-				t.Fatalf("null %s member must be rejected before hash checks: %+v", tc.name, rep)
+			if rep.OK || rep.Count(CodeSchemaInvalid) == 0 {
+				t.Fatalf("null %s member must be rejected: %+v", tc.name, rep)
 			}
 		})
 	}
@@ -498,7 +540,7 @@ func TestVerifyAcceptsProfileAndIncludesItInChainHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, err = VerifyReader(bytes.NewReader(append(tampered, '\n')), nil)
+	rep, err = verifyReader(bytes.NewReader(append(tampered, '\n')), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -530,7 +572,7 @@ func TestVerifyAcceptsStringSequenceWithoutChangingItsHashedForm(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			rep, err := VerifyReader(bytes.NewReader(append(line, '\n')), nil)
+			rep, err := verifyReader(bytes.NewReader(append(line, '\n')), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -574,11 +616,11 @@ func TestVerifyRejectsSequenceWraparound(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rep, err := VerifyReader(bytes.NewReader(append(append(firstLine, '\n'), append(secondLine, '\n')...)), nil)
+	rep, err := verifyReader(bytes.NewReader(append(append(firstLine, '\n'), append(secondLine, '\n')...)), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.OK || rep.Count(CodeSeqGap) != 1 || rep.Count(CodeChainBreak) != 0 || rep.Count(CodeHashMismatch) != 0 {
+	if rep.OK || rep.Count(CodeSeqMismatch) != 1 || rep.Count(CodeChainBreak) != 0 || rep.Count(CodeHashMismatch) != 0 {
 		t.Fatalf("sequence must not wrap from uint64 max to zero: %+v", rep)
 	}
 }
@@ -597,12 +639,12 @@ func TestVerifyRejectsNoncanonicalStringSequence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rep, err := VerifyReader(bytes.NewReader(append(line, '\n')), nil)
+			rep, err := verifyReader(bytes.NewReader(append(line, '\n')), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if rep.OK || rep.Count(CodeSchemaInvalid) == 0 || rep.Count(CodeHashMismatch) != 0 {
-				t.Fatalf("noncanonical sequence %q must be rejected before hash checks: %+v", seq, rep)
+			if rep.OK || rep.Count(CodeSchemaInvalid) == 0 {
+				t.Fatalf("noncanonical sequence %q must be rejected: %+v", seq, rep)
 			}
 		})
 	}
@@ -622,12 +664,12 @@ func TestVerifyRejectsNonIntegerNumericSequence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rep, err := VerifyReader(bytes.NewReader(append(line, '\n')), nil)
+			rep, err := verifyReader(bytes.NewReader(append(line, '\n')), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if rep.OK || rep.Count(CodeSchemaInvalid) == 0 || rep.Count(CodeHashMismatch) != 0 {
-				t.Fatalf("non-integer numeric seq %s must be rejected before hash checks: %+v", seq, rep)
+			if rep.OK || rep.Count(CodeSchemaInvalid) == 0 {
+				t.Fatalf("non-integer numeric seq %s must be rejected: %+v", seq, rep)
 			}
 		})
 	}
@@ -640,12 +682,12 @@ func TestVerifyRejectsInvalidProfile(t *testing.T) {
 			sealN(t, path, 1)
 			line := readRecords(t, path)[0]
 			line = addTopLevelMember(t, line, []byte(`"profile"`), []byte(strconv.Quote(profile)))
-			rep, err := VerifyReader(bytes.NewReader(append(line, '\n')), nil)
+			rep, err := verifyReader(bytes.NewReader(append(line, '\n')), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if rep.OK || rep.Count(CodeSchemaInvalid) == 0 || rep.Count(CodeHashMismatch) != 0 {
-				t.Fatalf("invalid profile %q must be rejected before hash checks: %+v", profile, rep)
+			if rep.OK || rep.Count(CodeSchemaInvalid) == 0 {
+				t.Fatalf("invalid profile %q must be rejected: %+v", profile, rep)
 			}
 		})
 	}
@@ -672,7 +714,7 @@ func TestVerifyRejectsDuplicateJSONMembers(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "journal.jsonl")
 			sealN(t, path, 1)
 			line := duplicate(t, readRecords(t, path)[0])
-			rep, err := VerifyReader(bytes.NewReader(append(line, '\n')), nil)
+			rep, err := verifyReader(bytes.NewReader(append(line, '\n')), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -696,11 +738,11 @@ func TestVerifySignedRecordRejectsDuplicateBeforeCheckingSignature(t *testing.T)
 	}
 
 	line := duplicateTopLevelPayload(t, raw, []byte(`"payload"`), true)
-	rep, err := VerifyReader(bytes.NewReader(append(line, '\n')), pub)
+	rep, err := verifyReader(bytes.NewReader(append(line, '\n')), pub)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.OK || rep.Count(CodeSchemaInvalid) != 1 || rep.SignaturesChecked != 0 {
+	if rep.OK || rep.Count(CodeSchemaInvalid) != 1 || rep.SignaturesVerified != 0 {
 		t.Fatalf("ambiguous signed record must be rejected before signature verification: %+v", rep)
 	}
 }
@@ -731,11 +773,11 @@ func TestVerifyAcceptsKnownOptionalMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rep, err := VerifyReader(bytes.NewReader(append(line, '\n')), pub)
+	rep, err := verifyReader(bytes.NewReader(append(line, '\n')), pub)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !rep.OK || rep.SignaturesChecked != 1 {
+	if !rep.OK || rep.SignaturesVerified != 1 {
 		t.Fatalf("known optional members must preserve a valid signature: %+v", rep)
 	}
 }
@@ -800,8 +842,8 @@ func TestVerifyRejectsSchemaIncompleteTypedObjects(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if rep.OK || rep.Count(CodeSchemaInvalid) == 0 || rep.Count(CodeHashMismatch) != 0 {
-				t.Fatalf("%s must be rejected as schema_invalid before hash checks: %+v", tc.name, rep)
+			if rep.OK || rep.Count(CodeSchemaInvalid) == 0 {
+				t.Fatalf("%s must be rejected as schema_invalid: %+v", tc.name, rep)
 			}
 		})
 	}
@@ -854,9 +896,9 @@ func TestVerifyRejectsInvalidRestartMetadataWithoutBreakingValidPrefix(t *testin
 			if err != nil {
 				t.Fatal(err)
 			}
-			if rep.OK || rep.Entries != 2 || rep.Count(CodeSchemaInvalid) == 0 ||
-				rep.Count(CodeHashMismatch) != 0 || rep.Count(CodeChainBreak) != 0 {
-				t.Fatalf("%s must be rejected without a hash mismatch or an unrelated chain break: %+v", tc.name, rep)
+			if rep.OK || rep.Records != 2 || rep.Count(CodeSchemaInvalid) == 0 ||
+				rep.Count(CodeChainBreak) != 0 {
+				t.Fatalf("%s must be rejected without an unrelated chain break: %+v", tc.name, rep)
 			}
 		})
 	}
@@ -988,15 +1030,4 @@ func duplicateNestedPayloadMember(t *testing.T, line []byte) []byte {
 		t.Fatal("failed to insert duplicate nested member")
 	}
 	return out
-}
-
-func TestFindingString(t *testing.T) {
-	f := Finding{Index: 3, Seq: 7, Code: CodeSeqGap, Message: "seq 9, expected 8"}
-	if got := f.String(); got != "record #3 (seq 7): seq_gap: seq 9, expected 8" {
-		t.Fatalf("%q", got)
-	}
-	f.Seq = -1
-	if got := f.String(); !strings.HasPrefix(got, "record #3: seq_gap") {
-		t.Fatalf("%q", got)
-	}
 }

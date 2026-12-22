@@ -102,7 +102,7 @@ func startProcess(t *testing.T, dir string, runner Runner) *process {
 }
 
 type journalRecord struct {
-	Seq       uint64 `json:"seq"`
+	Seq       uint64 `json:"seq,string"`
 	EventType string `json:"event_type"`
 	JobID     string `json:"job_id"`
 	Payload   struct {

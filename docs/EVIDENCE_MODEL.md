@@ -66,7 +66,7 @@ Status queries and cancel commands are control actions and are not sealed.
   "schema": "trail.evidence/1",
   "producer": { "kind": "transfer-worker", "id": "worker-01", "version": "0.1.0" },
   "stream_id": "worker-01",
-  "seq": 7,
+  "seq": "7",
   "prev_hash": "sha256:…",
   "event_type": "transfer.job.result",
   "time": { "recorded_at": "2026-11-02T10:00:12.500Z", "source": "system" },
@@ -88,7 +88,7 @@ Status queries and cancel commands are control actions and are not sealed.
 | `schema` | always `trail.evidence/1` |
 | `producer` | `kind` `transfer-worker`, `id` = `worker_id`, `version` = build version |
 | `stream_id` | `worker_id`; one worker is one stream |
-| `seq` | 0 for the first record of a stream, then +1 per record; TrailTransfer 0.x writes a JSON number, while verification also accepts the shared Trail Evidence v0.2.x canonical decimal-string form |
+| `seq` | `"0"` for the first record of a stream, then +1 per record; a decimal string within the uint64 range, because a JSON number beyond 2^53 is rounded by canonicalisation. TrailTransfer 0.2.0 and earlier wrote a JSON number, see [MIGRATION.md](MIGRATION.md) |
 | `prev_hash` | `chain_hash` of the previous record; all zeros (genesis) for the first |
 | `event_type` | `transfer.job.result` for completed, failed and cancelled jobs; `transfer.job.rejected` for jobs turned away by schema or policy; `transfer.job.interrupted` for jobs the worker did not see to their end |
 | `time` | `recorded_at` = sealing time in RFC 3339 UTC; `source` = `system` |
@@ -157,10 +157,11 @@ after starting carries `chain_restart: true` and `anchor_hash`:
 - with an empty or missing journal, and in the in-memory mode without a
   journal, `anchor_hash` is the genesis hash and `seq` starts at 0.
 
-`verify` reports restarts separately from breaks. A restart whose
-`anchor_hash` does not continue the previous record in the file, or whose
-`prev_hash` differs from `anchor_hash`, is a chain break: a segment is hidden
-or forged.
+`verify` reports restarts separately from breaks, as a notice. A restart
+whose `anchor_hash` is neither the previous record's `chain_hash` nor genesis
+is a `chain_break`; a restart whose `prev_hash` differs from `anchor_hash` is
+`schema_invalid`. A restart anchored at genesis is accepted anywhere, as the
+specification says: the producer states that it knew no predecessor.
 
 A journal whose last line cannot be read is not extended; the worker refuses
 to start on top of it so that the damage stays visible.
@@ -174,9 +175,18 @@ within one process lifetime only; enable the journal for durable evidence.
 
 ## Verification
 
+`trailtransfer verify` runs the Go reference verifier of trail-evidence
+(module `github.com/RainerGewalt/trail-evidence/go`, version in `go.mod`), so
+it and `trail-evidence verify` report the same record states, findings,
+verdict and exit code. Records are sealed by TrailTransfer's own code, so the
+program that wrote a journal and the code that judges it are separate. The
+normative text is
+[SPEC.md, section 6](https://github.com/RainerGewalt/trail-evidence/blob/main/SPEC.md#6-verification).
+
 ```bash
 trailtransfer verify /data/evidence/journal.jsonl
 # OK: 42 record(s), 3 restart(s)                       (exit 0)
+#   states: 42 valid, 0 invalid, 0 unknown, 0 outside_scope
 #   restart            3
 # not checked:
 #   - signatures: the records are not signed
@@ -184,38 +194,64 @@ trailtransfer verify /data/evidence/journal.jsonl
 #   - the transferred files themselves: the journal holds no file manifest
 #
 # FAIL: 42 record(s), 3 restart(s)                     (exit 1)
-#   hash_mismatch      1
-#   chain_break        1
-#   seq_gap            1
-#   - record #17 (seq 17): hash_mismatch: content_hash does not match payload
-#   …
+#   states: 41 valid, 1 invalid, 0 unknown, 0 outside_scope
+#   hash_mismatch      2
+#   - record #17 (seq 17): hash_mismatch: content_hash mismatch: recorded sha256:…, computed sha256:…
+#   - record #17 (seq 17): hash_mismatch: chain_hash mismatch: recorded sha256:…, computed sha256:…
 #
-# EMPTY: 0 record(s), nothing was verified; …          (exit 1)
+# INCOMPLETE: 41 record(s), 3 restart(s)               (exit 3)
+#   states: 40 valid, 0 invalid, 1 unknown, 0 outside_scope
+#   seq_gap            1
+#   - record #17 (seq 18): seq_gap: seq 18 after seq 16, …
 ```
 
-After the verdict, `verify` lists what it did not check. If the first record
-of the file is a restart anchored at a `chain_hash` other than genesis, the
-file starts in the middle of the stream: `verify` notes "previous segment not
-in this journal", because the records before it are not there to check. A
-file without records is `EMPTY` with exit code 1, not `OK`.
+Every record is in one of four states:
 
-`verify` walks the file in order and, for every record, checks
+| State | Meaning |
+|---|---|
+| `valid` | every check that applies ran and passed |
+| `invalid` | at least one check failed |
+| `unknown` | the record's own hashes are correct, but its predecessor is not in the journal |
+| `outside_scope` | its `schema` names another format or major version; it was not checked |
 
-1. `schema_invalid`: the record is `trail.evidence/1` with all required
-   members, valid hash formats, enumerations and an RFC 3339 UTC time;
-2. `hash_mismatch`: `content_hash` recomputed from `payload`, and
-   `chain_hash` recomputed from the core, equal the stored values;
-3. `chain_break`: `prev_hash` equals the previous record's `chain_hash` (or
-   `anchor_hash` on a restart, which in turn must continue the previous
-   record), and `stream_id` does not change;
-4. `seq_gap`: `seq` equals the previous `seq` + 1 unless the record is a
-   restart;
-5. `restart`: informational, counted separately and never a failure;
-6. `signature_invalid`: with `--pubkey`, the Ed25519 signature verifies.
+The verdict of the journal follows from the states:
 
-Every record is checked; one damaged record does not hide the rest, and the
-walk re-synchronises after each record so a single break yields a single
-finding. An auditor runs it against the file alone.
+| Verdict | Output | Condition | Exit code |
+|---|---|---|---|
+| `valid` | `OK` | every record is `valid` | 0 |
+| `invalid` | `FAIL` | at least one record is `invalid` | 1 |
+| `incomplete` | `INCOMPLETE` | none is `invalid`, but one is `unknown` or `outside_scope`, or there is no record | 3 |
+| none | error message | the journal cannot be read, or a usage error | 2 |
+
+`incomplete` fails. A record removed from the middle of a journal makes its
+successor `unknown`, so accepting that by default would let the deletion pass.
+`--allow-incomplete` accepts it (`INCOMPLETE (allowed)`, exit code 0) for
+journals that are known to be incomplete, such as rotated logs; it never
+accepts an `invalid` record or an empty file. `--strict` states the default
+and cannot be combined with it. `--require-known-profiles` also fails records
+with a payload profile the verifier does not know (TrailTransfer writes none).
+`--json` writes the report as `trail-evidence verify --json` does.
+
+The findings behind the states:
+
+| Finding | Effect | Check |
+|---|---|---|
+| `schema_invalid` | invalid | one JSON object per line, known members only, no duplicate names, required members, formats and enumerations |
+| `hash_mismatch` | invalid | `content_hash` recomputed from `payload` and `chain_hash` from the core equal the stored values |
+| `chain_break` | invalid | `prev_hash` or a restart's anchor does not link to the predecessor that is present |
+| `seq_mismatch` | invalid | `seq` repeats, goes back, or skips although `prev_hash` links to the predecessor |
+| `signature_invalid` | invalid | with `--pubkey`: a signature is missing or does not verify |
+| `profile_invalid` | invalid | the payload violates the schema of a known profile |
+| `seq_gap` | unknown | records are missing before this one |
+| `outside_scope` | outside_scope | another format or major version |
+| `restart`, `after_unknown`, `legacy_integer_seq`, `number_precision`, `profile_unknown` | notice | see the specification |
+
+After the verdict, `verify` lists what it did not check. If a stream begins
+with a restart anchored at a `chain_hash` other than genesis, the file starts
+in the middle of the stream: `verify` notes "previous segment not in this
+journal", because the records before it are not there to check. A journal may
+hold several streams; each `stream_id` is its own chain. Every record is
+checked; one damaged record does not hide the rest.
 
 ## Signing (Ed25519, optional)
 
@@ -271,12 +307,13 @@ release does not automate.
 | Threat | Detected? | Finding |
 |---|---|---|
 | A record altered | yes | `hash_mismatch` |
-| A record deleted, inserted or reordered | yes | `chain_break` and `seq_gap` |
-| A segment hidden behind a forged restart | yes | `chain_break` on the restart record |
+| A record deleted | yes | `seq_gap`: its successor is `unknown`, verdict `incomplete` |
+| A record inserted, reordered, or deleted and its successor re-sealed | yes | `chain_break` or `seq_mismatch` |
+| A segment hidden behind a forged restart | with signing | without a key an actor who can re-seal the restart record can also anchor it at genesis or at the last record left, and the chain is consistent; `verify --pubkey` rejects the unsigned or wrongly signed record |
 | Records cut off at the start of the journal, up to a restart | noted | the chain is intact, so the verdict is `OK`; `verify` notes "previous segment not in this journal"; whether records were removed needs an anchor outside the journal |
 | Records cut off at the end of the journal | no | anchor the latest `chain_hash` outside the journal (WORM storage, RFC 3161 timestamp; neither is implemented) |
 | The journal replaced as a whole by a new one | no | a new journal starts at genesis like a fresh worker; only an anchor outside the journal shows the difference |
-| An empty journal | yes | `EMPTY`, exit code 1 |
+| An empty journal | yes | `INCOMPLETE`, exit code 3 |
 | Whole-suffix rewrite with forged signatures | with signing | `signature_invalid` with `verify --pubkey` |
 | Whole-suffix rewrite with the signatures removed | with signing | `signature_invalid` ("record is not signed") with `verify --pubkey`, which requires a valid signature on every record |
 | Which key sealed a record | with signing | Ed25519 signature with `key_id`; the key belongs to the worker, not to a person |

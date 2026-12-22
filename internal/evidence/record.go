@@ -1,10 +1,8 @@
 package evidence
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"strconv"
 )
 
 // Schema is the record format every sealed record declares. It follows the
@@ -96,11 +94,16 @@ type Anchor struct {
 
 // Record is one Trail Evidence Record v1. The chain hash commits to the core
 // members (see coreKeys); context is informational and never hashed.
+//
+// Seq is written as a decimal string ("7"), as format 0.2 of trail-evidence
+// requires: a JSON number beyond 2^53 is rounded by RFC 8785. Decoding
+// accepts the JSON number of format 0.1 too, so that journals written by
+// TrailTransfer 0.2.0 and earlier stay readable.
 type Record struct {
 	Schema      string          `json:"schema"`
 	Producer    Producer        `json:"producer"`
 	StreamID    string          `json:"stream_id"`
-	Seq         uint64          `json:"seq"`
+	Seq         uint64          `json:"seq,string"`
 	PrevHash    string          `json:"prev_hash"`
 	EventType   string          `json:"event_type"`
 	Time        Time            `json:"time"`
@@ -123,6 +126,9 @@ type Record struct {
 	Anchor        *Anchor         `json:"anchor,omitempty"`
 }
 
+// UnmarshalJSON decodes a record and accepts seq in both forms: the decimal
+// string of format 0.2 and the JSON number of format 0.1. It is lenient like
+// encoding/json; verification reads records strictly (see Verify).
 func (r *Record) UnmarshalJSON(data []byte) error {
 	var members map[string]json.RawMessage
 	if err := json.Unmarshal(data, &members); err != nil {
@@ -143,23 +149,8 @@ func (r *Record) UnmarshalJSON(data []byte) error {
 	if !hasSeq {
 		return nil
 	}
-
-	seqRaw = bytes.TrimSpace(seqRaw)
-	if len(seqRaw) == 0 || bytes.Equal(seqRaw, []byte("null")) {
-		return fmt.Errorf("seq must be a uint64 integer or canonical decimal string")
-	}
-	var seq uint64
-	if seqRaw[0] == '"' {
-		var text string
-		if err := json.Unmarshal(seqRaw, &text); err != nil {
-			return fmt.Errorf("seq: %w", err)
-		}
-		parsed, err := strconv.ParseUint(text, 10, 64)
-		if err != nil || strconv.FormatUint(parsed, 10) != text {
-			return fmt.Errorf("seq %q is not a canonical uint64 decimal string", text)
-		}
-		seq = parsed
-	} else if err := json.Unmarshal(seqRaw, &seq); err != nil {
+	seq, err := parseSeqJSON(seqRaw)
+	if err != nil {
 		return fmt.Errorf("seq: %w", err)
 	}
 	r.Seq = seq
@@ -174,15 +165,8 @@ var coreKeys = []string{
 	"profile",
 }
 
-// requiredKeys must be present in every record.
-var requiredKeys = []string{
-	"schema", "producer", "stream_id", "seq", "prev_hash", "event_type",
-	"time", "actor", "policy", "payload", "content_hash", "chain_hash",
-}
-
 // rawRecord is a record as it appears on the wire, member by member. Working
-// on the raw members keeps seal and verify byte-identical. Verify rejects
-// unknown envelope members; payload and context carry producer-defined data.
+// on the raw members keeps sealing byte-identical to what a verifier hashes.
 type rawRecord map[string]json.RawMessage
 
 // CoreJCS returns the canonical bytes of the record core that chain_hash

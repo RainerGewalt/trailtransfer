@@ -41,8 +41,8 @@ func TestVerifyDoesNotCallAnEmptyJournalOK(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, code := runCLI(t, "verify", empty)
-	if code != 1 || !strings.HasPrefix(out, "EMPTY") || strings.HasPrefix(out, "OK") {
-		t.Fatalf("exit code %d, want 1 and EMPTY for a journal without records; output:\n%s", code, out)
+	if code != 3 || !strings.HasPrefix(out, "INCOMPLETE: 0 record(s), nothing was verified") {
+		t.Fatalf("exit code %d, want 3 and INCOMPLETE for a journal without records; output:\n%s", code, out)
 	}
 }
 
@@ -84,5 +84,64 @@ func TestVerifySaysThatThePreviousSegmentIsNotInTheJournal(t *testing.T) {
 	out, _ = runCLI(t, "verify", journal)
 	if strings.Contains(out, "previous segment not in this journal") {
 		t.Fatalf("a journal that starts at genesis has no missing segment:\n%s", out)
+	}
+}
+
+// A record that cannot be checked is not a record that passed: it fails unless
+// the caller says that the journal is known to be incomplete.
+func TestVerifyFailsAnIncompleteJournalUnlessAllowed(t *testing.T) {
+	journal := unsignedJournal(t)
+	raw, err := os.ReadFile(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.SplitAfter(string(raw), "\n")
+	if err := os.WriteFile(journal, []byte(lines[0]+lines[2]), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		flags []string
+		code  int
+		want  string
+	}{
+		{nil, 3, "INCOMPLETE: 2 record(s)"},
+		{[]string{"--strict"}, 3, "INCOMPLETE: 2 record(s)"},
+		{[]string{"--allow-incomplete"}, 0, "INCOMPLETE (allowed): 2 record(s)"},
+		{[]string{"--strict", "--allow-incomplete"}, 2, "contradict each other"},
+	} {
+		out, code := runCLI(t, append([]string{"verify", journal}, tc.flags...)...)
+		if code != tc.code || !strings.Contains(out, tc.want) {
+			t.Errorf("%v: exit code %d, want %d with %q:\n%s", tc.flags, code, tc.code, tc.want, out)
+		}
+		if tc.code != 2 && !strings.Contains(out, "states: 1 valid, 0 invalid, 1 unknown, 0 outside_scope") {
+			t.Errorf("%v: output lacks the record states:\n%s", tc.flags, out)
+		}
+	}
+}
+
+func TestVerifyExitsWith2WhenTheJournalCannotBeRead(t *testing.T) {
+	for _, path := range []string{filepath.Join(t.TempDir(), "missing.jsonl"), t.TempDir()} {
+		if out, code := runCLI(t, "verify", path); code != 2 {
+			t.Errorf("%s: exit code %d, want 2:\n%s", path, code, out)
+		}
+	}
+}
+
+// An unset variable must not turn the signature check off.
+func TestVerifyRejectsAnEmptyPubkey(t *testing.T) {
+	out, code := runCLI(t, "verify", unsignedJournal(t), "--pubkey", "")
+	if code != 2 {
+		t.Fatalf("exit code %d, want 2:\n%s", code, out)
+	}
+}
+
+func TestVerifyNamesAPreReleaseEnvelope(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.jsonl")
+	if err := os.WriteFile(path, []byte(`{"schema_version":"1","worker_id":"w","seq":1}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, code := runCLI(t, "verify", path)
+	if code != 1 || !strings.Contains(out, "pre-release TrailTransfer envelope") {
+		t.Fatalf("exit code %d, want 1 and the hint at the pre-release format:\n%s", code, out)
 	}
 }

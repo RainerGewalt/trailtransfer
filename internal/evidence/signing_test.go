@@ -34,7 +34,7 @@ func signedSealer(t *testing.T, dir, path string) (*Sealer, ed25519.PublicKey) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub, err := LoadPublicKey(pubPath)
+	pub, err := ParsePublicKey(pubPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,12 +93,12 @@ func TestSignedChainVerifies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !rep.OK || !rep.Signed || rep.SignaturesChecked != 3 {
+	if !rep.OK || rep.SignedRecords == 0 || rep.SignaturesVerified != 3 {
 		t.Fatalf("expected 3 verified signatures on an intact chain, got %+v", rep)
 	}
 	// Without a key the chain still verifies and reports that it is signed.
 	rep, _ = Verify(path, nil)
-	if !rep.OK || !rep.Signed || rep.SignaturesChecked != 0 {
+	if !rep.OK || rep.SignedRecords == 0 || rep.SignaturesVerified != 0 {
 		t.Fatalf("%+v", rep)
 	}
 }
@@ -162,7 +162,7 @@ func TestLoadSignerRejectsForeignKeys(t *testing.T) {
 	if _, err := LoadSigner(path); err == nil {
 		t.Fatal("non-PEM key must be rejected")
 	}
-	if _, err := LoadPublicKey(path); err == nil {
+	if _, err := ParsePublicKey(path); err == nil {
 		t.Fatal("non-PEM public key must be rejected")
 	}
 }
@@ -197,16 +197,16 @@ func TestVerifyWithAKeyFailsAnUnsignedJournal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.OK || rep.Unsigned != 3 || rep.SignaturesChecked != 0 || rep.Count(CodeSignatureInvalid) != 3 {
+	if rep.OK || rep.UnsignedRecords != 3 || rep.SignaturesVerified != 0 || rep.Count(CodeSignatureInvalid) != 3 {
 		t.Fatalf("an unsigned journal must fail with a key: %+v", rep)
 	}
 	for _, f := range rep.Findings {
-		if f.Code == CodeSignatureInvalid && f.Message != "record is not signed" {
+		if f.Class == CodeSignatureInvalid && f.Message != "record is not signed" {
 			t.Fatalf("a missing signature must be reported as missing: %+v", f)
 		}
 	}
 	// Without a key the same journal is a valid unsigned chain.
-	if rep, _ := Verify(path, nil); !rep.OK || rep.Unsigned != 0 {
+	if rep, _ := Verify(path, nil); !rep.OK || rep.UnsignedRecords != 0 {
 		t.Fatalf("an unsigned journal must pass without a key: %+v", rep)
 	}
 }
@@ -226,10 +226,10 @@ func TestVerifyWithAKeyFailsAPartiallySignedJournal(t *testing.T) {
 	s.Close()
 
 	rep, _ := Verify(path, pub)
-	if rep.OK || rep.Unsigned != 2 || rep.SignaturesChecked != 2 || rep.Count(CodeSignatureInvalid) != 2 {
+	if rep.OK || rep.UnsignedRecords != 2 || rep.SignaturesVerified != 2 || rep.Count(CodeSignatureInvalid) != 2 {
 		t.Fatalf("two unsigned and two signed records: %+v %s", rep, codes(rep))
 	}
-	if rep, _ := Verify(path, nil); !rep.OK || !rep.Signed {
+	if rep, _ := Verify(path, nil); !rep.OK || rep.SignedRecords == 0 {
 		t.Fatalf("without a key the chain is intact: %+v", rep)
 	}
 }
@@ -253,7 +253,7 @@ func TestVerifyWithAKeyFailsARecordWhoseSignatureWasRemoved(t *testing.T) {
 		t.Fatalf("the re-sealed chain must pass without a key: %+v %s", rep, codes(rep))
 	}
 	rep, _ := Verify(path, pub)
-	if rep.OK || rep.Unsigned != 1 || rep.SignaturesChecked != 1 || rep.Count(CodeHashMismatch) != 0 {
+	if rep.OK || rep.UnsignedRecords != 1 || rep.SignaturesVerified != 1 || rep.Count(CodeHashMismatch) != 0 {
 		t.Fatalf("only the missing signature may expose the rewrite: %+v %s", rep, codes(rep))
 	}
 }

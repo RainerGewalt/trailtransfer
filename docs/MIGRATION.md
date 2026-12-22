@@ -116,3 +116,39 @@ Enable `mqtt.tls.enabled` and supply `mqtt.tls.ca_file` if the certificate is
 signed by a private CA. Run `trailtransfer validate-config` with the worker's
 configuration before starting it. Keep broker credentials and topic ACLs in
 place. See [MQTT over TLS](../README.md#mqtt-over-tls) for the full settings.
+
+## Upgrading from v0.2.0 and earlier: decimal `seq` and record states
+
+This release follows format 0.2 of trail-evidence.
+
+**Journals.** Nothing has to be converted. The worker reads a journal written
+by v0.1.0 to v0.2.0 and continues it: old records keep `"seq":7`, new ones
+carry `"seq":"8"`. `verify` accepts both and reports the old form as the notice
+`legacy_integer_seq`. Old records are never rewritten, since their hashes
+cover `seq` as written. The format accepts the number during 0.x only; from
+1.0 on it is `schema_invalid`.
+
+**No way back on the same journal.** v0.2.0 and earlier cannot read the string
+form. A worker of those versions refuses to start on a journal that has a
+record of this release. Before upgrading, copy the journal if you may have to
+go back.
+
+**Subscribers** of result events and other readers of the journal see `seq` as
+a string now. Compare it as an integer, not as text.
+
+**`verify` results.** Scripts that rely on exit codes or output should check
+these cases:
+
+| Journal | v0.2.0 and earlier | now |
+|---|---|---|
+| a record deleted | `FAIL` (`chain_break`, `seq_gap`), exit 1 | `INCOMPLETE` (`seq_gap`, one `unknown` record), exit 3 |
+| starts in the middle of a stream without a restart | `FAIL`, exit 1 | `INCOMPLETE`, exit 3; `--allow-incomplete` passes it |
+| no record | `EMPTY`, exit 1 | `INCOMPLETE`, exit 3 |
+| missing or unreadable file | exit 1 | exit 2 |
+| `seq` skips although `prev_hash` links | `seq_gap`, exit 1 | `seq_mismatch`, exit 1 |
+| a restart anchored at genesis after other records | `FAIL` (`chain_break`) | accepted as a restart notice, as the specification says |
+| a second `stream_id` that starts at genesis or with a restart | `FAIL` (`chain_break`) | accepted; each stream is its own chain |
+
+The last two are more lenient than before. Neither gives a forger anything an
+unsigned journal did not already allow; where that matters, sign the records
+and verify with `--pubkey`.

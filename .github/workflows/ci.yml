@@ -17,12 +17,25 @@ jobs:
   quality:
     name: Go quality gate
     runs-on: ubuntu-latest
+    env:
+      TRAIL_EVIDENCE_DIR: ${{ github.workspace }}/.trail-evidence
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26"
           cache: true
+      # The journals of the reference repository, with their expected results,
+      # for the conformance test. The ref follows the module version in go.mod.
+      # With CI=true the test fails instead of skipping without the checkout.
+      - name: trail-evidence version from go.mod
+        id: trail-evidence
+        run: echo "version=$(go list -m -f '{{.Version}}' github.com/RainerGewalt/trail-evidence/go)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: RainerGewalt/trail-evidence
+          ref: ${{ steps.trail-evidence.outputs.version }}
+          path: .trail-evidence
       - name: gofmt
         run: |
           unformatted=$(gofmt -l ./cmd ./internal)

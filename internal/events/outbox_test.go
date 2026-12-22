@@ -138,8 +138,8 @@ func TestResultSealedDuringOutageIsPublishedAfterReconnect(t *testing.T) {
 		t.Fatalf("published during the outage: %v", got)
 	}
 	rep, err := evidence.Verify(path, nil)
-	if err != nil || !rep.OK || rep.Entries != 3 {
-		t.Fatalf("journal during the outage: %+v %v", rep, err)
+	if err != nil || !rep.OK || rep.Records != 3 {
+		t.Fatalf("journal during the outage: %+v %v", rep.Findings, err)
 	}
 	if o.Pending() == 0 {
 		t.Fatal("Pending must count the records that wait")

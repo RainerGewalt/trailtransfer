@@ -9,7 +9,7 @@
         "version": "0.1.0"
       },
       "stream_id": "worker-01",
-      "seq": 0,
+      "seq": "0",
       "prev_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "event_type": "transfer.job.result",
       "time": {
@@ -30,13 +30,13 @@
         "b": 1
       },
       "content_hash": "sha256:cdab067e9f3beb32d1252cfd63e492592fecbf591b0d08cadb24bb17f3864246",
-      "chain_hash": "sha256:867edac9e424849438fcaf8db912a7cb17de2493238e27cb033e09e395c42311",
+      "chain_hash": "sha256:2af4e335b281602c8534d05d73f3679a28516e5c0b53cba682c7f398786b63f6",
       "chain_restart": true,
       "anchor_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
     },
     "expected_content_hash": "sha256:cdab067e9f3beb32d1252cfd63e492592fecbf591b0d08cadb24bb17f3864246",
-    "expected_chain_hash": "sha256:867edac9e424849438fcaf8db912a7cb17de2493238e27cb033e09e395c42311",
-    "expected_core_jcs": "{\"actor\":{\"auth\":\"none\"},\"anchor_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"chain_restart\":true,\"content_hash\":\"sha256:cdab067e9f3beb32d1252cfd63e492592fecbf591b0d08cadb24bb17f3864246\",\"event_type\":\"transfer.job.result\",\"policy\":{\"hash\":\"sha256:abababababababababababababababababababababababababababababababab\",\"id\":\"worker-policy.yaml\",\"kind\":\"transfer-policy\",\"version\":\"1\"},\"prev_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"producer\":{\"id\":\"worker-01\",\"kind\":\"transfer-worker\",\"version\":\"0.1.0\"},\"schema\":\"trail.evidence/1\",\"seq\":0,\"stream_id\":\"worker-01\",\"time\":{\"recorded_at\":\"2026-11-02T10:00:12.500000000Z\",\"source\":\"system\"}}"
+    "expected_chain_hash": "sha256:2af4e335b281602c8534d05d73f3679a28516e5c0b53cba682c7f398786b63f6",
+    "expected_core_jcs": "{\"actor\":{\"auth\":\"none\"},\"anchor_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"chain_restart\":true,\"content_hash\":\"sha256:cdab067e9f3beb32d1252cfd63e492592fecbf591b0d08cadb24bb17f3864246\",\"event_type\":\"transfer.job.result\",\"policy\":{\"hash\":\"sha256:abababababababababababababababababababababababababababababababab\",\"id\":\"worker-policy.yaml\",\"kind\":\"transfer-policy\",\"version\":\"1\"},\"prev_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"producer\":{\"id\":\"worker-01\",\"kind\":\"transfer-worker\",\"version\":\"0.1.0\"},\"schema\":\"trail.evidence/1\",\"seq\":\"0\",\"stream_id\":\"worker-01\",\"time\":{\"recorded_at\":\"2026-11-02T10:00:12.500000000Z\",\"source\":\"system\"}}"
   },
   {
     "name": "second-record-unicode",
@@ -48,8 +48,8 @@
         "version": "0.1.0"
       },
       "stream_id": "worker-01",
-      "seq": 1,
-      "prev_hash": "sha256:867edac9e424849438fcaf8db912a7cb17de2493238e27cb033e09e395c42311",
+      "seq": "1",
+      "prev_hash": "sha256:2af4e335b281602c8534d05d73f3679a28516e5c0b53cba682c7f398786b63f6",
       "event_type": "transfer.job.result",
       "time": {
         "recorded_at": "2026-11-02T10:00:13.500000000Z",
@@ -76,12 +76,12 @@
         "ü": "ß"
       },
       "content_hash": "sha256:4113944cc0db91d70092aa645416b3d86b6eafc6a2962eca093650671018e4b0",
-      "chain_hash": "sha256:6c7ccff5ac5fd845ef72b4c7c7951e64ae0dd75b3b6e87ea64cd6cb5d70d6d0b",
+      "chain_hash": "sha256:2b6389f6a68c512be0a3d15e0517db6c32df8d1a52621137ef799faa9d9413e5",
       "job_id": "job-002"
     },
     "expected_content_hash": "sha256:4113944cc0db91d70092aa645416b3d86b6eafc6a2962eca093650671018e4b0",
-    "expected_chain_hash": "sha256:6c7ccff5ac5fd845ef72b4c7c7951e64ae0dd75b3b6e87ea64cd6cb5d70d6d0b",
-    "expected_core_jcs": "{\"actor\":{\"auth\":\"self-declared\",\"id\":\"alice\"},\"content_hash\":\"sha256:4113944cc0db91d70092aa645416b3d86b6eafc6a2962eca093650671018e4b0\",\"event_type\":\"transfer.job.result\",\"policy\":{\"hash\":\"sha256:abababababababababababababababababababababababababababababababab\",\"id\":\"worker-policy.yaml\",\"kind\":\"transfer-policy\",\"version\":\"1\"},\"prev_hash\":\"sha256:867edac9e424849438fcaf8db912a7cb17de2493238e27cb033e09e395c42311\",\"producer\":{\"id\":\"worker-01\",\"kind\":\"transfer-worker\",\"version\":\"0.1.0\"},\"schema\":\"trail.evidence/1\",\"seq\":1,\"stream_id\":\"worker-01\",\"time\":{\"recorded_at\":\"2026-11-02T10:00:13.500000000Z\",\"source\":\"system\"}}"
+    "expected_chain_hash": "sha256:2b6389f6a68c512be0a3d15e0517db6c32df8d1a52621137ef799faa9d9413e5",
+    "expected_core_jcs": "{\"actor\":{\"auth\":\"self-declared\",\"id\":\"alice\"},\"content_hash\":\"sha256:4113944cc0db91d70092aa645416b3d86b6eafc6a2962eca093650671018e4b0\",\"event_type\":\"transfer.job.result\",\"policy\":{\"hash\":\"sha256:abababababababababababababababababababababababababababababababab\",\"id\":\"worker-policy.yaml\",\"kind\":\"transfer-policy\",\"version\":\"1\"},\"prev_hash\":\"sha256:2af4e335b281602c8534d05d73f3679a28516e5c0b53cba682c7f398786b63f6\",\"producer\":{\"id\":\"worker-01\",\"kind\":\"transfer-worker\",\"version\":\"0.1.0\"},\"schema\":\"trail.evidence/1\",\"seq\":\"1\",\"stream_id\":\"worker-01\",\"time\":{\"recorded_at\":\"2026-11-02T10:00:13.500000000Z\",\"source\":\"system\"}}"
   },
   {
     "name": "rejected",
@@ -93,8 +93,8 @@
         "version": "0.1.0"
       },
       "stream_id": "worker-01",
-      "seq": 2,
-      "prev_hash": "sha256:6c7ccff5ac5fd845ef72b4c7c7951e64ae0dd75b3b6e87ea64cd6cb5d70d6d0b",
+      "seq": "2",
+      "prev_hash": "sha256:2b6389f6a68c512be0a3d15e0517db6c32df8d1a52621137ef799faa9d9413e5",
       "event_type": "transfer.job.rejected",
       "time": {
         "recorded_at": "2026-11-02T10:00:14.500000000Z",
@@ -119,11 +119,11 @@
         "status": "rejected"
       },
       "content_hash": "sha256:f1ed139e96bb6dbe804fb9659a5834ceb5d802ba9096824b7becbeca36d4a970",
-      "chain_hash": "sha256:d4f8c1e3c12bad1fe3e2d0df374b406c55558662cd505425cfc1c6c498c5b392",
+      "chain_hash": "sha256:c386a9252e749dbff76ec50e65757f6cc6e77d394ab0f6e063cbf8e875acefb0",
       "job_id": "job-003"
     },
     "expected_content_hash": "sha256:f1ed139e96bb6dbe804fb9659a5834ceb5d802ba9096824b7becbeca36d4a970",
-    "expected_chain_hash": "sha256:d4f8c1e3c12bad1fe3e2d0df374b406c55558662cd505425cfc1c6c498c5b392",
-    "expected_core_jcs": "{\"actor\":{\"auth\":\"self-declared\",\"id\":\"bob\",\"roles\":[\"operator\"]},\"content_hash\":\"sha256:f1ed139e96bb6dbe804fb9659a5834ceb5d802ba9096824b7becbeca36d4a970\",\"event_type\":\"transfer.job.rejected\",\"policy\":{\"hash\":\"sha256:abababababababababababababababababababababababababababababababab\",\"id\":\"worker-policy.yaml\",\"kind\":\"transfer-policy\",\"version\":\"1\"},\"prev_hash\":\"sha256:6c7ccff5ac5fd845ef72b4c7c7951e64ae0dd75b3b6e87ea64cd6cb5d70d6d0b\",\"producer\":{\"id\":\"worker-01\",\"kind\":\"transfer-worker\",\"version\":\"0.1.0\"},\"schema\":\"trail.evidence/1\",\"seq\":2,\"stream_id\":\"worker-01\",\"time\":{\"recorded_at\":\"2026-11-02T10:00:14.500000000Z\",\"source\":\"system\"}}"
+    "expected_chain_hash": "sha256:c386a9252e749dbff76ec50e65757f6cc6e77d394ab0f6e063cbf8e875acefb0",
+    "expected_core_jcs": "{\"actor\":{\"auth\":\"self-declared\",\"id\":\"bob\",\"roles\":[\"operator\"]},\"content_hash\":\"sha256:f1ed139e96bb6dbe804fb9659a5834ceb5d802ba9096824b7becbeca36d4a970\",\"event_type\":\"transfer.job.rejected\",\"policy\":{\"hash\":\"sha256:abababababababababababababababababababababababababababababababab\",\"id\":\"worker-policy.yaml\",\"kind\":\"transfer-policy\",\"version\":\"1\"},\"prev_hash\":\"sha256:2b6389f6a68c512be0a3d15e0517db6c32df8d1a52621137ef799faa9d9413e5\",\"producer\":{\"id\":\"worker-01\",\"kind\":\"transfer-worker\",\"version\":\"0.1.0\"},\"schema\":\"trail.evidence/1\",\"seq\":\"2\",\"stream_id\":\"worker-01\",\"time\":{\"recorded_at\":\"2026-11-02T10:00:14.500000000Z\",\"source\":\"system\"}}"
   }
 ]
