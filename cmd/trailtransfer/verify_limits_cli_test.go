@@ -253,6 +253,7 @@ func TestVerifyRejectsArgumentsItWouldIgnore(t *testing.T) {
 		{"--journal", journal, "extra", "--pubkey", "k.pub"},
 		{"--journal", journal, journal},
 		{journal, "--journal", journal},
+		{"--journal", journal, "--journal", journal},
 	} {
 		if out, code := runCLI(t, append([]string{"verify"}, args...)...); code != 2 {
 			t.Errorf("verify %v: exit code %d, want 2:\n%s", args, code, out)

@@ -177,8 +177,9 @@ within one process lifetime only; enable the journal for durable evidence.
 
 `trailtransfer verify` runs the Go reference verifier of trail-evidence
 (module `github.com/RainerGewalt/trail-evidence/go`, version in `go.mod`), so
-it and `trail-evidence verify` report the same record states, findings,
-verdict and exit code. Records are sealed by TrailTransfer's own code, so the
+without `--pubkey` it and `trail-evidence verify` report the same record
+states, findings, verdict and exit code; with a key it asks for more, see
+below. Records are sealed by TrailTransfer's own code, so the
 program that wrote a journal and the code that judges it are separate. The
 normative text is
 [SPEC.md, section 6](https://github.com/RainerGewalt/trail-evidence/blob/main/SPEC.md#6-verification).

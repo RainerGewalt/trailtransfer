@@ -280,10 +280,18 @@ const verifyUsage = "usage: trailtransfer verify [--pubkey key.pub] [--strict|--
 
 func cmdVerify(args []string) {
 	fs := flag.NewFlagSet("verify", flag.ExitOnError)
-	journal := fs.String("journal", "", "path to the evidence journal (JSONL)")
+	journal := new(string)
+	// A repeated --journal would leave all but the last one unchecked.
+	fs.Func("journal", "path to the evidence journal (JSONL)", func(v string) error {
+		if *journal != "" {
+			return errors.New("given more than once")
+		}
+		*journal = v
+		return nil
+	})
 	pubkey := fs.String("pubkey", "", "Ed25519 public key (PEM or hex, file or string); every record must carry a valid signature")
 	strict := fs.Bool("strict", false, "fail on records in state unknown or outside_scope; this is the default, the flag states it")
-	allowIncomplete := fs.Bool("allow-incomplete", false, "accept records in state unknown or outside_scope, for journals known to be incomplete such as rotated logs")
+	allowIncomplete := fs.Bool("allow-incomplete", false, "accept records in state unknown or, without --pubkey, outside_scope, for journals known to be incomplete such as rotated logs")
 	requireKnownProfiles := fs.Bool("require-known-profiles", false, "fail on records with a payload profile the verifier does not know")
 	jsonOut := fs.Bool("json", false, "write the report as JSON, as trail-evidence verify --json does")
 	_ = fs.Parse(args)

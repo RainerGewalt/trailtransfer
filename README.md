@@ -258,7 +258,9 @@ of four states, `valid`, `invalid`, `unknown` (its predecessor is not in the
 journal) or `outside_scope` (another format). Exit code 0 means every record is
 valid, 1 that one is invalid, 3 that the journal is incomplete (also a journal
 without records); `--allow-incomplete` accepts the latter for journals known to
-be incomplete, such as rotated logs. After the verdict it says what it did not
+be incomplete, such as rotated logs. With `--pubkey`, every record needs a
+valid signature, a repeated record fails, and the flag does not cover
+`outside_scope`. After the verdict it says what it did not
 check: signatures without `--pubkey`, records cut off after the last one, the
 transferred files themselves. See
 [`docs/EVIDENCE_MODEL.md`](docs/EVIDENCE_MODEL.md#verification).

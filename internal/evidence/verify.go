@@ -11,8 +11,9 @@ import (
 // Verification is done by the reference verifier of the Trail Evidence Record
 // specification, the Go module of the trail-evidence repository. TrailTransfer
 // seals records with its own code and reads them back with that library, so
-// `trailtransfer verify` and `trail-evidence verify` report the same record
-// states, findings, verdict and exit code by construction.
+// without a public key `trailtransfer verify` and `trail-evidence verify`
+// report the same record states, findings, verdict and exit code by
+// construction. With a key TrailTransfer asks for more, see strict.go.
 
 // Finding classes (trail-evidence SPEC.md section 6.2). The first six put a
 // record into state invalid, the others are notices.
@@ -36,8 +37,8 @@ const (
 // Finding is one observation about one record.
 type Finding = reference.Finding
 
-// VerifyOptions say what a journal has to show to pass. None of them changes
-// the state of a record.
+// VerifyOptions say what a journal has to show to pass. Without a PublicKey
+// none of them changes the state of a record; with one, strict.go applies.
 type VerifyOptions struct {
 	// PublicKey, when set, verifies every signature, and every record must
 	// carry one: a journal rewritten without signatures must not pass a check
