@@ -54,36 +54,45 @@ func requireValid(t *testing.T, path string, records, restarts int) {
 	}
 }
 
+// A verdict alone would not show which hash a restart took: a verifier also
+// accepts the genesis anchor. The tests therefore name the expected hash.
+
 func TestSealerAnchorsOnItsOwnStreamAfterAChangedWorkerID(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.jsonl")
-	a0 := run(t, path, "alpha")
+	// alpha seals two records, so that its first and its last hash differ.
+	a := openStream(t, path, "alpha")
+	a0 := sealOne(t, a)
+	a1 := sealOne(t, a)
+	a.Close()
 	b0 := run(t, path, "beta")
-	a1 := run(t, path, "alpha")
+	a2 := run(t, path, "alpha")
 
 	if b0.Seq != 0 || b0.PrevHash != GenesisHash || !b0.ChainRestart || b0.AnchorHash != GenesisHash {
 		t.Errorf("a new stream starts at genesis: %+v", b0)
 	}
-	if a1.Seq != 1 || a1.PrevHash != a0.ChainHash || !a1.ChainRestart || a1.AnchorHash != a0.ChainHash {
-		t.Errorf("alpha continues alpha, not the last line of the journal: %+v", a1)
+	if !a2.ChainRestart || a2.AnchorHash != a1.ChainHash || a2.PrevHash != a1.ChainHash || a2.Seq != 2 {
+		t.Errorf("alpha must anchor on its own last hash %s (first: %s, last line: %s), got seq %d anchor %s prev %s",
+			a1.ChainHash, a0.ChainHash, b0.ChainHash, a2.Seq, a2.AnchorHash, a2.PrevHash)
 	}
-	requireValid(t, path, 3, 3)
+	requireValid(t, path, 4, 3)
 }
 
 func TestSealerContinuesEachStreamOfAnInterleavedJournal(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.jsonl")
 	a, b := openStream(t, path, "alpha"), openStream(t, path, "beta")
+	var lastA, lastB Record
 	for range 2 {
-		sealOne(t, a)
-		sealOne(t, b)
+		lastA = sealOne(t, a)
+		lastB = sealOne(t, b)
 	}
 	a.Close()
 	b.Close()
 
-	if rec := run(t, path, "alpha"); rec.Seq != 2 {
-		t.Errorf("alpha continues at seq %d, want 2", rec.Seq)
+	if rec := run(t, path, "alpha"); rec.Seq != 2 || rec.AnchorHash != lastA.ChainHash {
+		t.Errorf("alpha continues at seq %d anchor %s, want 2 and %s", rec.Seq, rec.AnchorHash, lastA.ChainHash)
 	}
-	if rec := run(t, path, "beta"); rec.Seq != 2 {
-		t.Errorf("beta continues at seq %d, want 2", rec.Seq)
+	if rec := run(t, path, "beta"); rec.Seq != 2 || rec.AnchorHash != lastB.ChainHash {
+		t.Errorf("beta continues at seq %d anchor %s, want 2 and %s", rec.Seq, rec.AnchorHash, lastB.ChainHash)
 	}
 	requireValid(t, path, 6, 4)
 }
@@ -93,6 +102,11 @@ func TestSealerWithAChangedWorkerIDOnAnOlderJournal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	lines := strings.Split(strings.TrimSpace(string(old)), "\n")
+	var last Record
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &last); err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(t.TempDir(), "journal.jsonl")
 	if err := os.WriteFile(path, old, 0o600); err != nil {
 		t.Fatal(err)
@@ -100,8 +114,8 @@ func TestSealerWithAChangedWorkerIDOnAnOlderJournal(t *testing.T) {
 	if rec := run(t, path, "worker-02"); rec.Seq != 0 || rec.AnchorHash != GenesisHash {
 		t.Errorf("worker-02 is a new stream: %+v", rec)
 	}
-	if rec := run(t, path, "worker-01"); rec.Seq != 4 || !strings.Contains(string(old), `"chain_hash":"`+rec.AnchorHash+`"`) {
-		t.Errorf("worker-01 continues its old records: %+v", rec)
+	if rec := run(t, path, "worker-01"); rec.Seq != 4 || rec.AnchorHash != last.ChainHash {
+		t.Errorf("worker-01 continues at seq %d anchor %s, want 4 and %s", rec.Seq, rec.AnchorHash, last.ChainHash)
 	}
 	requireValid(t, path, 6, 4)
 }

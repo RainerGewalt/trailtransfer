@@ -15,7 +15,9 @@ Adopts format 0.2 of trail-evidence (#4). Read
 - **Breaking:** new records carry `seq` as a decimal string (`"7"`). Journals
   written by 0.1.0 to 0.2.0 are read, continued and verified, with the notice
   `legacy_integer_seq`. Versions up to 0.2.0 cannot continue a journal that
-  holds a record of this release.
+  holds a record of this release. **Warning:** going back to them can run a
+  job a second time, because they no longer know the `job_id`s of that
+  journal. See [Going back](docs/MIGRATION.md#going-back-to-v010-or-v020).
 - **Breaking:** `trailtransfer verify` now runs the Go reference verifier of
   trail-evidence (v0.2.3). It reports a state per record (`valid`, `invalid`,
   `unknown`, `outside_scope`) and three verdicts. Exit codes: 0 valid, 1

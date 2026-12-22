@@ -121,6 +121,15 @@ place. See [MQTT over TLS](../README.md#mqtt-over-tls) for the full settings.
 
 This release follows format 0.2 of trail-evidence.
 
+> [!WARNING]
+> **Going back to v0.1.0 or v0.2.0 can run a job a second time.** Those
+> versions cannot continue a journal of this release, and without it they no
+> longer know the `job_id`s in it. A command that arrives again is then
+> executed again, against the files as they are now: `copy` overwrites files
+> at the target that differ, `move` takes what is in the source now and
+> removes it there, `sync` deletes at the target what the source no longer
+> has. Read [Going back](#going-back-to-v010-or-v020) before you do.
+
 **Journals.** Nothing has to be converted. The worker reads a journal written
 by v0.1.0 to v0.2.0 and continues it: old records keep `"seq":7`, new ones
 carry `"seq":"8"`. `verify` accepts both and reports the old form as the notice
@@ -128,34 +137,45 @@ carry `"seq":"8"`. `verify` accepts both and reports the old form as the notice
 cover `seq` as written. The format accepts the number during 0.x only; from
 1.0 on it is `schema_invalid`.
 
-**No way back on the same journal.** A worker of v0.1.0 or v0.2.0 does not
-start on a journal that holds a record of this release, wherever it stands in
-the file:
+### Going back to v0.1.0 or v0.2.0
+
+**There is no way back on the same journal.** A worker of those versions does
+not start on a journal that holds a record of this release, wherever it stands
+in the file:
 
 ```
 unreadable line: json: cannot unmarshal string into Go struct field .seq of type uint64
 ```
 
 `trailtransfer verify` of v0.2.0 still reads such a journal; that of v0.1.0
-reports `schema_invalid`. Before upgrading, stop the worker and copy the
+reports `schema_invalid`. So before upgrading, stop the worker and copy the
 journal.
 
-**Going back** to v0.1.0 or v0.2.0:
+**Duplicate execution.** The duplicate check reads the journal. Which
+`job_id`s the old worker still refuses depends on what you give it:
+
+| Journal of the old worker | Refused as `duplicate_job_id` | Executed again |
+|---|---|---|
+| the copy from before the upgrade | jobs up to the copy | every job after it |
+| none (it starts a new one) | nothing | every job ever sent, also from before the upgrade |
+
+Use the copy. Before you start the old worker, make sure that no publisher
+will resend a command with an affected `job_id` and that the broker holds none
+for the worker (retained or queued). If you cannot rule that out, do not go
+back.
+
+**Steps:**
 
 1. Let the new worker publish everything first: it has, when `offset` in
    `<journal>.outbox` equals the size of the journal in bytes. The old worker
    does not publish records of a journal that was moved away.
 2. Stop the worker and move the journal to another name. Keep it: it is the
    evidence for everything this release did. Do not edit or cut it.
-3. Put the copy from before the upgrade in its place, or nothing, so that the
-   old worker starts a new journal with a restart anchored at genesis.
+3. Put the copy from before the upgrade in its place.
 4. Start the old worker. It logs once that the outbox cursor does not fit the
    journal.
 
-The old worker no longer knows the `job_id`s of the moved journal. **A command
-that arrives again with one of them is executed again**, not rejected as
-`duplicate_job_id`. Before going back, make sure that no publisher will resend
-those commands and that the broker holds none for the worker.
+### What else changes
 
 **Subscribers** of result events and other readers of the journal see `seq` as
 a string now. Compare it as an integer, not as text.
