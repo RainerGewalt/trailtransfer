@@ -45,8 +45,13 @@ Adopts format 0.2 of trail-evidence (#4). Read
 - A sealer without a producer version writes `dev`; the specification rejects
   an empty `producer.version`. The worker binary always set one.
 - `verify --pubkey ""` is a usage error instead of a check without a key.
-- With `--pubkey`, a record the verifier cannot check (another schema) is not
-  accepted, also with `--allow-incomplete`.
+- With `--pubkey`, a record that repeats an earlier `chain_hash` fails, so a
+  copy of signed records cannot be appended; and `--allow-incomplete` does not
+  accept a record whose signature cannot be checked.
+- `verify` needs memory for every record of the journal (about 0.5 KB each);
+  before, only for the current one.
+- `verify --journal <path>` refuses further arguments. It ignored them, a
+  `--pubkey` after them included.
 - `verify` escapes control characters and shortens long values from the
   journal before it prints them.
 

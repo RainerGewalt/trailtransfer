@@ -227,9 +227,7 @@ The verdict of the journal follows from the states:
 successor `unknown`, so accepting that by default would let the deletion pass.
 `--allow-incomplete` accepts it (`INCOMPLETE (allowed)`, exit code 0) for
 journals that are known to be incomplete, such as rotated logs; it never
-accepts an `invalid` record or an empty file, nor, with `--pubkey`, an
-`outside_scope` record, whose signature cannot be checked. `--strict` states
-the default
+accepts an `invalid` record or an empty file. `--strict` states the default
 and cannot be combined with it. `--require-known-profiles` also fails records
 with a payload profile the verifier does not know (TrailTransfer writes none).
 `--json` writes the report as `trail-evidence verify --json` does. The printed
@@ -269,9 +267,23 @@ key. A record without one fails with `signature_invalid` and the message
 "record is not signed", a signature that does not verify with the message
 "signature does not verify with key …"; the summary line counts the verified
 signatures and the unsigned records. A journal rewritten without signatures
-therefore does not pass with the operator's key. Here `verify` is stricter
-than the reference verifier, which needs `--require-signatures` for this and
-accepts records outside its scope with `--allow-incomplete`. A journal in which signing
+therefore does not pass with the operator's key; the reference verifier needs
+`--require-signatures` for this.
+
+With a key, `verify` adds two rules to the reference verifier, so that a
+signed journal cannot be padded with lines its key holder did not put there:
+
+- A record that repeats the `chain_hash` of an earlier one is `chain_break`. A
+  copy of signed records keeps valid signatures, and a copy that begins at a
+  restart anchored at genesis links up for the specification.
+- With `--allow-incomplete`, a record outside the scope of the verifier is
+  `signature_invalid`, since its signature cannot be checked.
+
+Without a key the report is the reference verifier's.
+
+`verify` keeps a result for every record, so its memory grows with the
+journal: about 0.4 KB per record, 0.6 KB with `--pubkey`, measured on 200,000
+records without findings. A journal in which signing
 was switched on later fails with the key too, so start a new journal when you
 enable signing. Without `--pubkey`, unsigned journals verify as before and
 present signatures are not checked.
@@ -315,6 +327,9 @@ release does not automate.
 | A record deleted | yes | `seq_gap`: its successor is `unknown`, verdict `incomplete` |
 | A record inserted, reordered, or deleted and its successor re-sealed | yes | `chain_break` or `seq_mismatch` |
 | A segment hidden behind a forged restart | with signing | without a key an actor who can re-seal the restart record can also anchor it at genesis or at the last record left, and the chain is consistent; `verify --pubkey` rejects the unsigned or wrongly signed record |
+| Signed records copied and inserted again | with signing | `chain_break` with `verify --pubkey`; without a key, and for the reference verifier, a copy that begins at a restart anchored at genesis is accepted |
+| A segment that begins at a restart anchored at genesis, moved, removed, or brought in from another journal of the same key | no | such a restart does not tie the segment to what stands before it; only an anchor outside the journal shows the difference. Use one key per worker |
+| In a journal of several streams, a whole stream or the end of a stream that never resumes, removed | no | streams are not linked to each other, also with `--pubkey`; anchor the latest `chain_hash` of every stream outside the journal |
 | Records cut off at the start of the journal, up to a restart | noted | the chain is intact, so the verdict is `OK`; `verify` notes "previous segment not in this journal"; whether records were removed needs an anchor outside the journal |
 | Records cut off at the end of the journal | no | anchor the latest `chain_hash` outside the journal (WORM storage, RFC 3161 timestamp; neither is implemented) |
 | The journal replaced as a whole by a new one | no | a new journal starts at genesis like a fresh worker; only an anchor outside the journal shows the difference |

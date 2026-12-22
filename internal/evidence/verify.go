@@ -4,7 +4,6 @@ import (
 	"crypto/ed25519"
 	"io"
 	"os"
-	"strings"
 
 	reference "github.com/RainerGewalt/trail-evidence/go/evidence"
 )
@@ -42,8 +41,8 @@ type Finding = reference.Finding
 type VerifyOptions struct {
 	// PublicKey, when set, verifies every signature, and every record must
 	// carry one: a journal rewritten without signatures must not pass a check
-	// against the operator's key. A record outside the scope of the verifier
-	// is not checked, so it is not accepted then, also with AllowIncomplete.
+	// against the operator's key. With a key, two more rules apply, see
+	// strict.go.
 	PublicKey ed25519.PublicKey
 	// AllowIncomplete accepts records in state unknown or outside_scope.
 	AllowIncomplete bool
@@ -52,15 +51,10 @@ type VerifyOptions struct {
 	RequireKnownProfiles bool
 }
 
-// VerifyReport is the report of the reference verifier. Its JSON form is the
-// one `trail-evidence verify --json` writes.
-type VerifyReport struct {
-	reference.Report
-	// UncheckedUnderKey: a public key was given and the journal holds records
-	// outside the scope of the verifier, whose signature it cannot check.
-	// OK is false then.
-	UncheckedUnderKey bool
-}
+// VerifyReport is the report of the reference verifier, under a key with the
+// two rules of strict.go applied. Its JSON form is the one
+// `trail-evidence verify --json` writes.
+type VerifyReport struct{ reference.Report }
 
 // Count returns the number of findings of the given class.
 func (r VerifyReport) Count(class string) int {
@@ -71,19 +65,6 @@ func (r VerifyReport) Count(class string) int {
 		}
 	}
 	return n
-}
-
-// PreviousSegmentMissing reports whether a stream begins with a restart that
-// continues a segment the journal does not hold, so that the earlier records
-// were not checked. The report says so only in the text of the restart
-// notice.
-func (r VerifyReport) PreviousSegmentMissing() bool {
-	for _, f := range r.Findings {
-		if f.Class == CodeRestart && strings.Contains(f.Message, "previous segment not in this journal") {
-			return true
-		}
-	}
-	return false
 }
 
 // ParsePublicKey reads an Ed25519 public key as the reference verifier does:
@@ -116,17 +97,25 @@ func VerifyWith(journalPath string, opts VerifyOptions) (VerifyReport, error) {
 }
 
 func verify(r io.Reader, opts VerifyOptions) (VerifyReport, error) {
-	rep := VerifyReport{Report: reference.VerifyStream(r, reference.Options{
+	var hashes *recordHashes
+	if opts.PublicKey != nil {
+		hashes = &recordHashes{}
+		r = io.TeeReader(r, hashes)
+	}
+	rep := VerifyReport{reference.VerifyStream(r, reference.Options{
 		PublicKey:            opts.PublicKey,
 		RequireSignatures:    opts.PublicKey != nil,
 		AllowIncomplete:      opts.AllowIncomplete,
 		RequireKnownProfiles: opts.RequireKnownProfiles,
 	})}
-	// The one rule beyond the reference: the specification skips a record
-	// that names another schema, its signature too. Accepting it under a key
-	// would let such lines pass as part of a signed journal.
-	if rep.UncheckedUnderKey = opts.PublicKey != nil && rep.States.OutsideScope > 0; rep.UncheckedUnderKey {
-		rep.OK = false
+	if err := rep.Err(); err != nil {
+		return rep, err
 	}
-	return rep, rep.Err()
+	if hashes != nil {
+		if len(hashes.pending) > 0 {
+			hashes.flush()
+		}
+		applyKeyRules(&rep.Report, hashes)
+	}
+	return rep, nil
 }

@@ -171,12 +171,91 @@ func TestVerifyWithAKeyRefusesRecordsItCannotCheck(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "journal.jsonl")
 		writeFile(t, path, content)
 		out, code := runCLI(t, "verify", path, "--pubkey", key, "--allow-incomplete")
-		if code != 3 || !strings.HasPrefix(out, "INCOMPLETE: ") || !strings.Contains(out, "is not accepted") {
-			t.Errorf("%s: exit code %d, want 3:\n%s", name, code, out)
+		if code != 1 || !strings.HasPrefix(out, "FAIL: ") || !strings.Contains(out, "signature not checked") {
+			t.Errorf("%s: exit code %d, want 1:\n%s", name, code, out)
+		}
+		// Without the flag such a record fails anyway, and the report is the
+		// reference's.
+		if out, code := runCLI(t, "verify", path, "--pubkey", key); strings.Contains(out, "signature not checked") || code == 0 {
+			t.Errorf("%s without --allow-incomplete: exit code %d:\n%s", name, code, out)
 		}
 		// Without a key the flag keeps its meaning.
 		if out, code := runCLI(t, "verify", path, "--allow-incomplete"); code != 0 {
 			t.Errorf("%s without a key: exit code %d, want 0:\n%s", name, code, out)
+		}
+	}
+}
+
+// Copies of genuine records keep valid signatures, and a copy that starts at
+// a restart anchored at genesis links up for the specification.
+func TestVerifyWithAKeyRefusesRepeatedRecords(t *testing.T) {
+	journal, key, _ := signedJournal(t)
+	original := readFile(t, journal)
+	lines := strings.SplitAfter(original, "\n")
+	for name, content := range map[string]string{
+		"first two records again":     original + lines[0] + lines[1],
+		"with blank lines":            original + "\n \n" + lines[0] + "\n" + lines[1],
+		"last line without its end":   original + lines[0] + strings.TrimSuffix(lines[1], "\n"),
+		"the whole journal two times": original + original,
+	} {
+		path := filepath.Join(t.TempDir(), "journal.jsonl")
+		writeFile(t, path, content)
+		out, code := runCLI(t, "verify", path, "--pubkey", key)
+		if code != 1 || !strings.HasPrefix(out, "FAIL: ") || !strings.Contains(out, "repeats record #0") ||
+			!strings.Contains(out, "repeats record #1") {
+			t.Errorf("%s: exit code %d, want 1 and both copies named:\n%s", name, code, out)
+		}
+		if report, code := runCLI(t, "verify", path, "--pubkey", key, "--json"); code != 1 ||
+			!strings.Contains(report, `"verdict": "invalid"`) || !strings.Contains(report, "repeats record #0") {
+			t.Errorf("%s: --json: exit code %d:\n%s", name, code, report)
+		}
+		// Without a key the report is the one of the reference verifier.
+		if out, code := runCLI(t, "verify", path); code != 0 {
+			t.Errorf("%s without a key: exit code %d, want 0:\n%s", name, code, out)
+		}
+	}
+}
+
+// Two journals of one worker, each begun at genesis, put together as a rotated
+// log is: no record is repeated, so the key rules do not object.
+func TestVerifyWithAKeyAcceptsConcatenatedJournals(t *testing.T) {
+	dir := t.TempDir()
+	keyPath, pub := writeKeyPair(t, dir, "worker")
+	signer, err := evidence.LoadSigner(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var both string
+	for _, name := range []string{"old.jsonl", "new.jsonl"} {
+		path := filepath.Join(dir, name)
+		s, err := evidence.NewSealer(evidence.Options{ProducerID: "worker-01", JournalPath: path, Signer: signer})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Seal("transfer.job.result", "job", map[string]any{"status": "completed"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+		both += readFile(t, path)
+	}
+	path := filepath.Join(dir, "both.jsonl")
+	writeFile(t, path, both)
+	if out, code := runCLI(t, "verify", path, "--pubkey", pub); code != 0 {
+		t.Fatalf("exit code %d, want 0:\n%s", code, out)
+	}
+}
+
+// An argument that verify does not read must not be dropped, nor the flags
+// after it.
+func TestVerifyRejectsArgumentsItWouldIgnore(t *testing.T) {
+	journal := unsignedJournal(t)
+	for _, args := range [][]string{
+		{"--journal", journal, "extra", "--pubkey", "k.pub"},
+		{"--journal", journal, journal},
+		{journal, "--journal", journal},
+	} {
+		if out, code := runCLI(t, append([]string{"verify"}, args...)...); code != 2 {
+			t.Errorf("verify %v: exit code %d, want 2:\n%s", args, code, out)
 		}
 	}
 }

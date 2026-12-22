@@ -287,19 +287,30 @@ func cmdVerify(args []string) {
 	requireKnownProfiles := fs.Bool("require-known-profiles", false, "fail on records with a payload profile the verifier does not know")
 	jsonOut := fs.Bool("json", false, "write the report as JSON, as trail-evidence verify --json does")
 	_ = fs.Parse(args)
-	path := *journal
-	if path == "" && fs.NArg() > 0 {
-		path = fs.Arg(0)
+	var path string
+	rest := fs.Args()
+	if *journal == "" && len(rest) > 0 {
+		path = rest[0]
 		// Accept flags after the path too ("verify j.jsonl --pubkey k.pub"):
 		// Go's flag package stops at the first positional argument, which
 		// used to drop --pubkey silently and report OK without checking
 		// signatures.
-		_ = fs.Parse(fs.Args()[1:])
-		if fs.NArg() > 0 {
-			fmt.Fprintf(os.Stderr, "unexpected argument %q\n", fs.Arg(0))
-			fmt.Fprintln(os.Stderr, verifyUsage)
-			os.Exit(2)
+		_ = fs.Parse(rest[1:])
+		rest = fs.Args()
+	}
+	// Whatever is left over would be ignored, and with it a --pubkey that
+	// follows it. So would the second of two journals.
+	if len(rest) > 0 || path != "" && *journal != "" {
+		if len(rest) > 0 {
+			fmt.Fprintf(os.Stderr, "unexpected argument %q\n", rest[0])
+		} else {
+			fmt.Fprintln(os.Stderr, "two journals given")
 		}
+		fmt.Fprintln(os.Stderr, verifyUsage)
+		os.Exit(2)
+	}
+	if path == "" {
+		path = *journal
 	}
 	if path == "" {
 		fmt.Fprintln(os.Stderr, verifyUsage)
@@ -406,9 +417,6 @@ func printReport(rep evidence.VerifyReport, withKey bool) {
 	if n := rep.Count(evidence.CodeLegacyIntegerSeq); n > 0 {
 		fmt.Printf("  note: %d record(s) carry seq as a JSON number (%s), as TrailTransfer 0.2.0 and earlier wrote it; accepted during 0.x, see docs/MIGRATION.md\n",
 			n, evidence.CodeLegacyIntegerSeq)
-	}
-	if rep.UncheckedUnderKey {
-		fmt.Println("  note: with --pubkey, a record outside the scope of this verifier is not accepted: its signature cannot be checked")
 	}
 	if preRelease {
 		fmt.Println("  note: schema_version marks the pre-release TrailTransfer envelope, which is not a trail.evidence/1 record; see docs/MIGRATION.md")

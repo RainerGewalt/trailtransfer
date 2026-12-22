@@ -185,7 +185,8 @@ these cases:
 
 | Journal | v0.2.0 and earlier | now |
 |---|---|---|
-| with `--pubkey`: a record that names another schema | `FAIL`, exit 1 | not accepted, exit 3, also with `--allow-incomplete` |
+| with `--pubkey`: a record that names another schema | `FAIL`, exit 1 | exit 3; with `--allow-incomplete` `FAIL`, exit 1 |
+| records copied and appended again, from a restart anchored at genesis on | `FAIL` | without a key accepted, as the specification says; with `--pubkey` `FAIL` (`chain_break`) |
 | a record deleted | `FAIL` (`chain_break`, `seq_gap`), exit 1 | `INCOMPLETE` (`seq_gap`, one `unknown` record), exit 3 |
 | starts in the middle of a stream without a restart | `FAIL`, exit 1 | `INCOMPLETE`, exit 3; `--allow-incomplete` passes it |
 | no record | `EMPTY`, exit 1 | `INCOMPLETE`, exit 3 |
@@ -194,9 +195,12 @@ these cases:
 | a restart anchored at genesis after other records | `FAIL` (`chain_break`) | accepted as a restart notice, as the specification says |
 | a second `stream_id` that starts at genesis or with a restart | `FAIL` (`chain_break`) | accepted; each stream is its own chain |
 
-The last two are more lenient than before. Neither gives a forger anything an
-unsigned journal did not already allow; where that matters, sign the records
-and verify with `--pubkey`.
+The last two rows of chain rules are more lenient than before. In an unsigned
+journal they give a forger nothing new. Where it matters, sign the records and
+verify with `--pubkey`, which refuses repeated records. Even then a restart
+anchored at genesis does not tie its segment to what stands before it: such a
+segment, or a whole stream, can be moved or removed unnoticed, or brought in
+from another journal of the same key.
 
 **A changed `worker_id`.** `stream_id` is the `worker_id`, and each stream is
 its own chain. v0.2.0 and earlier anchored a restart on the last line of the
@@ -205,7 +209,8 @@ anchors on the last record of its own stream, and starts a new stream at
 genesis. An existing journal is read as follows:
 
 - `worker_id` changed once (A, then B): `verify` reported `chain_break` before
-  and accepts it now.
+  and accepts it now. It notes "previous segment not in this journal" for B,
+  because B's stream holds none: the anchor is a record of A.
 - changed and changed back (A, B, A): `verify` still reports `chain_break`, at
   the first record after the return to A, whose `anchor_hash` is the hash of a
   record of B. The finding stays, since records are never rewritten; records
