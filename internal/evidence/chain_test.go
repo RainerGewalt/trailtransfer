@@ -181,7 +181,7 @@ func TestSealContinuesWithinProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !rep.OK || rep.Entries != 3 || rep.Restarts != 1 {
+	if !rep.OK || rep.Records != 3 || rep.Restarts != 1 {
 		t.Fatalf("expected 3 intact records with one genesis restart, got %+v", rep)
 	}
 }
@@ -213,7 +213,7 @@ func TestSealerRestartAnchorsOnExistingJournal(t *testing.T) {
 		t.Fatalf("nil actor must be recorded as auth none, got %+v", r.Actor)
 	}
 	rep, _ := Verify(path, nil)
-	if !rep.OK || rep.Entries != 4 || rep.Restarts != 2 || rep.Count(CodeChainBreak) != 0 {
+	if !rep.OK || rep.Records != 4 || rep.Restarts != 2 || rep.Count(CodeChainBreak) != 0 {
 		t.Fatalf("restart must verify as a restart, not a break: %+v", rep)
 	}
 }

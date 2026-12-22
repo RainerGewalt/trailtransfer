@@ -53,8 +53,8 @@ MQTT command in
 
 Every job the worker finishes, completed, failed **or** rejected, is sealed
 into a hash-chained, append-only journal that `trailtransfer verify` or the
-independent [trail-evidence](https://github.com/RainerGewalt/trail-evidence)
-verifiers check without a database, a cloud service or the broker. The chain
+[trail-evidence](https://github.com/RainerGewalt/trail-evidence) verifiers
+check without a database, a cloud service or the broker. The chain
 shows records that were edited, removed or reordered within the journal;
 records cut off at its end need an external anchor. With a signing key,
 `verify --pubkey` requires a valid signature on every record. A command
@@ -228,7 +228,7 @@ a full sample. Each record is chained to the previous one:
   "schema": "trail.evidence/1",
   "producer": { "kind": "transfer-worker", "id": "worker-01", "version": "0.1.0" },
   "stream_id": "worker-01",
-  "seq": 7,
+  "seq": "7",
   "prev_hash": "sha256:…",
   "event_type": "transfer.job.result",
   "time": { "recorded_at": "2026-11-02T10:00:12.500Z", "source": "system" },
@@ -253,11 +253,17 @@ record after every worker start carries `chain_restart` and `anchor_hash`, so
 restarts are visible without being chain breaks.
 
 Verify a whole journal independently: `trailtransfer verify /data/evidence/journal.jsonl`.
-It reports `hash_mismatch`, `chain_break`, `seq_gap`, `schema_invalid`,
-`signature_invalid` and (informational) `restart` findings per record, and
-after the verdict what it did not check: signatures without `--pubkey`,
-records cut off after the last one, the transferred files themselves. A
-journal without records is reported as `EMPTY` with exit code 1.
+It runs the Go reference verifier of trail-evidence and gives every record one
+of four states, `valid`, `invalid`, `unknown` (its predecessor is not in the
+journal) or `outside_scope` (another format). Exit code 0 means every record is
+valid, 1 that one is invalid, 3 that the journal is incomplete (also a journal
+without records); `--allow-incomplete` accepts the latter for journals known to
+be incomplete, such as rotated logs. With `--pubkey`, every record needs a
+valid signature, a repeated record fails, and the flag does not cover
+`outside_scope`. After the verdict it says what it did not
+check: signatures without `--pubkey`, records cut off after the last one, the
+transferred files themselves. See
+[`docs/EVIDENCE_MODEL.md`](docs/EVIDENCE_MODEL.md#verification).
 
 ## Worker policy — the security boundary
 
@@ -326,7 +332,7 @@ known status. See [`docs/MQTT_CONTRACT.md`](docs/MQTT_CONTRACT.md).
 trailtransfer run [--config config.yaml]     # start the worker
 trailtransfer validate-config [--config …]   # load config+policy, exit 0/1
 trailtransfer print-capabilities [--config …]# print the capabilities JSON
-trailtransfer verify [--pubkey key.pub] <journal>  # verify the evidence chain and say what was not checked; with a key, every record must be validly signed
+trailtransfer verify [--pubkey key.pub] <journal>  # verify the evidence chain (exit 0/1/3) and say what was not checked; with a key, every record must be validly signed
 trailtransfer keygen [--out name]            # generate an Ed25519 signing key pair
 trailtransfer version
 ```

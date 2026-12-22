@@ -1,3 +1,5 @@
+github.com/RainerGewalt/trail-evidence/go v0.2.3 h1:Bwh3GymjwkpodBeFhq9au44wJv0hfAwBOFnOTOLx5/s=
+github.com/RainerGewalt/trail-evidence/go v0.2.3/go.mod h1:Xn8V8lK+zy3Ekos9BXDXTBf/JB01s6mIiQpcn7e+9vY=
 github.com/eclipse/paho.mqtt.golang v1.5.1 h1:/VSOv3oDLlpqR2Epjn1Q7b2bSTplJIeV2ISgCl2W7nE=
 github.com/eclipse/paho.mqtt.golang v1.5.1/go.mod h1:1/yJCneuyOoCOzKSsOTUc0AJfpsItBGWvYpBLimhArU=
 github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4 h1:PYKzliEgITjLJoJqbV90S0YRaG8LNAsICH6fp6MApC0=

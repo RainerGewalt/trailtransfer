@@ -26,6 +26,26 @@ type JournalEntry struct {
 	End    int64  `json:"-"`
 }
 
+// UnmarshalJSON reads seq in both forms, the decimal string of format 0.2
+// and the JSON number of format 0.1, so that a journal that a previous
+// version started can be continued.
+func (e *JournalEntry) UnmarshalJSON(data []byte) error {
+	var aux struct {
+		Seq       optionalSeq     `json:"seq"`
+		EventType string          `json:"event_type"`
+		JobID     string          `json:"job_id"`
+		Payload   json.RawMessage `json:"payload"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	e.Seq = uint64(aux.Seq)
+	e.EventType = aux.EventType
+	e.JobID = aux.JobID
+	e.Payload = aux.Payload
+	return nil
+}
+
 // ErrPartialLine reports a last line without a line ending: a write that was
 // cut off, for example by a power loss. The journal is not changed.
 var ErrPartialLine = errors.New("evidence journal ends in a partial line")

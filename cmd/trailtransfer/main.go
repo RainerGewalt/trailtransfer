@@ -11,15 +11,16 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/RainerGewalt/trailtransfer/internal/config"
 	"github.com/RainerGewalt/trailtransfer/internal/events"
@@ -70,8 +71,9 @@ Commands:
   run                 start the worker
   validate-config     load config + policy, report validity, exit 0/1
   print-capabilities  print the capabilities event as JSON
-  verify <journal>    independently verify an evidence journal, exit 0/1
-                      (--pubkey key.pub: every record must carry a valid signature)
+  verify <journal>    independently verify an evidence journal
+                      (exit 0 valid, 1 invalid, 2 usage or unreadable, 3 incomplete;
+                      --pubkey key.pub: every record must carry a valid signature)
   keygen [--out name] generate an Ed25519 signing key pair (<name>.key/.pub)
   version             print the worker version
 
@@ -274,86 +276,190 @@ func cmdPrintCapabilities(args []string) {
 	fmt.Println(string(b))
 }
 
+const verifyUsage = "usage: trailtransfer verify [--pubkey key.pub] [--strict|--allow-incomplete] [--require-known-profiles] [--json] <journal-path>"
+
 func cmdVerify(args []string) {
 	fs := flag.NewFlagSet("verify", flag.ExitOnError)
-	journal := fs.String("journal", "", "path to the evidence journal (JSONL)")
-	pubkey := fs.String("pubkey", "", "PEM Ed25519 public key to verify record signatures")
+	journal := new(string)
+	// A repeated --journal would leave all but the last one unchecked.
+	fs.Func("journal", "path to the evidence journal (JSONL)", func(v string) error {
+		if *journal != "" {
+			return errors.New("given more than once")
+		}
+		*journal = v
+		return nil
+	})
+	pubkey := fs.String("pubkey", "", "Ed25519 public key (PEM or hex, file or string); every record must carry a valid signature")
+	strict := fs.Bool("strict", false, "fail on records in state unknown or outside_scope; this is the default, the flag states it")
+	allowIncomplete := fs.Bool("allow-incomplete", false, "accept records in state unknown or, without --pubkey, outside_scope, for journals known to be incomplete such as rotated logs")
+	requireKnownProfiles := fs.Bool("require-known-profiles", false, "fail on records with a payload profile the verifier does not know")
+	jsonOut := fs.Bool("json", false, "write the report as JSON, as trail-evidence verify --json does")
 	_ = fs.Parse(args)
-	path := *journal
-	if path == "" && fs.NArg() > 0 {
-		path = fs.Arg(0)
+	var path string
+	rest := fs.Args()
+	if *journal == "" && len(rest) > 0 {
+		path = rest[0]
 		// Accept flags after the path too ("verify j.jsonl --pubkey k.pub"):
 		// Go's flag package stops at the first positional argument, which
 		// used to drop --pubkey silently and report OK without checking
 		// signatures.
-		_ = fs.Parse(fs.Args()[1:])
-		if fs.NArg() > 0 {
-			fmt.Fprintf(os.Stderr, "unexpected argument %q\n", fs.Arg(0))
-			fmt.Fprintln(os.Stderr, "usage: trailtransfer verify [--pubkey key.pub] <journal-path>")
-			os.Exit(2)
+		_ = fs.Parse(rest[1:])
+		rest = fs.Args()
+	}
+	// Whatever is left over would be ignored, and with it a --pubkey that
+	// follows it. So would the second of two journals.
+	if len(rest) > 0 || path != "" && *journal != "" {
+		if len(rest) > 0 {
+			fmt.Fprintf(os.Stderr, "unexpected argument %q\n", rest[0])
+		} else {
+			fmt.Fprintln(os.Stderr, "two journals given")
 		}
+		fmt.Fprintln(os.Stderr, verifyUsage)
+		os.Exit(2)
 	}
 	if path == "" {
-		fmt.Fprintln(os.Stderr, "usage: trailtransfer verify [--pubkey key.pub] <journal-path>")
+		path = *journal
+	}
+	if path == "" {
+		fmt.Fprintln(os.Stderr, verifyUsage)
+		os.Exit(2)
+	}
+	if *strict && *allowIncomplete {
+		fmt.Fprintln(os.Stderr, "--strict and --allow-incomplete contradict each other")
 		os.Exit(2)
 	}
 
-	var pub ed25519.PublicKey
-	if *pubkey != "" {
-		p, err := evidence.LoadPublicKey(*pubkey)
+	opts := evidence.VerifyOptions{AllowIncomplete: *allowIncomplete, RequireKnownProfiles: *requireKnownProfiles}
+	// An empty --pubkey (an unset variable in a script) must not turn the
+	// signature check off.
+	keyFlagSet := false
+	fs.Visit(func(f *flag.Flag) { keyFlagSet = keyFlagSet || f.Name == "pubkey" })
+	if keyFlagSet {
+		pub, err := evidence.ParsePublicKey(*pubkey)
 		if err != nil {
-			fatal(err)
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
 		}
-		pub = p
+		opts.PublicKey = pub
 	}
 
-	rep, err := evidence.Verify(path, pub)
+	rep, err := evidence.VerifyWith(path, opts)
 	if err != nil {
-		fatal(err)
+		// A journal that cannot be read to its end gets no verdict.
+		fmt.Fprintf(os.Stderr, "cannot read %s: %v\n", path, err)
+		os.Exit(2)
 	}
-	if rep.Entries == 0 {
-		// Nothing was checked, which is not the same as nothing being wrong.
-		fmt.Println("EMPTY: 0 record(s), nothing was verified; check that this is the journal you meant")
-		os.Exit(1)
-	}
-	verdict := "OK"
-	if !rep.OK {
-		verdict = "FAIL"
-	}
-	fmt.Printf("%s: %d record(s), %d restart(s)", verdict, rep.Entries, rep.Restarts)
-	switch {
-	case pub != nil:
-		fmt.Printf(", %d signature(s) verified", rep.SignaturesChecked)
-		if rep.Unsigned > 0 {
-			fmt.Printf(", %d unsigned record(s)", rep.Unsigned)
+	if *jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(rep.Report); err != nil {
+			fatal(err)
 		}
-	case rep.Signed:
+	} else {
+		printReport(rep, opts.PublicKey != nil)
+	}
+	os.Exit(rep.ExitCode())
+}
+
+// printReport writes the report of a verify run for a person. The verdict of
+// the specification reads OK (valid), FAIL (invalid) or INCOMPLETE.
+func printReport(rep evidence.VerifyReport, withKey bool) {
+	if rep.Records == 0 {
+		// Nothing was checked, which is not the same as nothing being wrong.
+		fmt.Println("INCOMPLETE: 0 record(s), nothing was verified; check that this is the journal you meant")
+		return
+	}
+	verdict := "INCOMPLETE"
+	switch {
+	case rep.Verdict == "valid":
+		verdict = "OK"
+	case rep.Verdict == "invalid":
+		verdict = "FAIL"
+	case rep.OK:
+		verdict = "INCOMPLETE (allowed)"
+	}
+	fmt.Printf("%s: %d record(s), %d restart(s)", verdict, rep.Records, rep.Restarts)
+	if len(rep.Streams) > 1 {
+		fmt.Printf(", %d streams", len(rep.Streams))
+	}
+	switch {
+	case withKey:
+		fmt.Printf(", %d signature(s) verified", rep.SignaturesVerified)
+		if rep.UnsignedRecords > 0 {
+			fmt.Printf(", %d unsigned record(s)", rep.UnsignedRecords)
+		}
+	case rep.SignedRecords > 0:
 		fmt.Print(", records are signed (pass --pubkey to verify signatures)")
 	}
 	fmt.Println()
-	for _, code := range []string{
+	fmt.Printf("  states: %d valid, %d invalid, %d unknown, %d outside_scope\n",
+		rep.States.Valid, rep.States.Invalid, rep.States.Unknown, rep.States.OutsideScope)
+	for _, class := range []string{
 		evidence.CodeSchemaInvalid, evidence.CodeHashMismatch, evidence.CodeChainBreak,
-		evidence.CodeSeqGap, evidence.CodeSignatureInvalid, evidence.CodeRestart,
+		evidence.CodeSeqMismatch, evidence.CodeSignatureInvalid, evidence.CodeProfileInvalid,
+		evidence.CodeSeqGap, evidence.CodeOutsideScope, evidence.CodeRestart,
 	} {
-		if n := rep.Count(code); n > 0 {
-			fmt.Printf("  %-18s %d\n", code, n)
+		if n := rep.Count(class); n > 0 {
+			fmt.Printf("  %-18s %d\n", class, n)
 		}
 	}
+	preRelease := false
 	for _, f := range rep.Findings {
-		if f.Code == evidence.CodeRestart && rep.OK {
+		// The pre-release envelope has schema_version instead of schema.
+		preRelease = preRelease || strings.Contains(f.Message, `unknown member "schema_version"`) &&
+			strings.Contains(f.Message, `missing required member "schema"`)
+		switch {
+		case f.Class == evidence.CodeLegacyIntegerSeq:
+			// One per record of an older journal; summed up below.
+		case f.Class == evidence.CodeRestart && rep.OK:
 			// Restarts are informational; list them only next to real
-			// findings, except the one that says records are missing.
-			if f.Index == 0 && rep.PreviousSegmentMissing {
-				fmt.Println("  note: " + f.String())
+			// findings, except one that says records are missing.
+			if strings.Contains(f.Message, "previous segment not in this journal") {
+				fmt.Println("  note: " + findingText(f))
 			}
-			continue
+		default:
+			fmt.Println("  - " + findingText(f))
 		}
-		fmt.Println("  - " + f.String())
 	}
-	printNotChecked(rep, pub != nil)
-	if !rep.OK {
-		os.Exit(1)
+	if n := rep.Count(evidence.CodeLegacyIntegerSeq); n > 0 {
+		fmt.Printf("  note: %d record(s) carry seq as a JSON number (%s), as TrailTransfer 0.2.0 and earlier wrote it; accepted during 0.x, see docs/MIGRATION.md\n",
+			n, evidence.CodeLegacyIntegerSeq)
 	}
+	if preRelease {
+		fmt.Println("  note: schema_version marks the pre-release TrailTransfer envelope, which is not a trail.evidence/1 record; see docs/MIGRATION.md")
+	}
+	printNotChecked(rep, withKey)
+}
+
+func findingText(f evidence.Finding) string {
+	seq := ""
+	if f.Seq != nil {
+		seq = fmt.Sprintf(" (seq %d)", *f.Seq)
+	}
+	return fmt.Sprintf("record #%d%s: %s: %s", f.Index, seq, f.Class, printable(f.Message))
+}
+
+// printable makes a message safe for a terminal. The journal is untrusted and
+// the messages quote its members as they are, so control characters could
+// clear the screen, and a very long value could wrap into what looks like
+// another line of the report. --json has the full message.
+func printable(s string) string {
+	const limit = 600
+	var b strings.Builder
+	n := 0
+	for _, r := range s {
+		if n++; n > limit {
+			b.WriteString("… (shortened, see --json)")
+			break
+		}
+		if unicode.IsGraphic(r) {
+			b.WriteRune(r)
+		} else {
+			fmt.Fprintf(&b, "\\u%04x", r)
+		}
+	}
+	return b.String()
 }
 
 // printNotChecked says what a verify run does not establish, as plainly as
@@ -362,10 +468,13 @@ func printNotChecked(rep evidence.VerifyReport, withKey bool) {
 	fmt.Println("not checked:")
 	switch {
 	case withKey:
-	case rep.Signed:
+	case rep.SignedRecords > 0:
 		fmt.Println("  - signatures: no --pubkey given")
 	default:
 		fmt.Println("  - signatures: the records are not signed")
+	}
+	if rep.ProfileStates.OutsideScope > 0 {
+		fmt.Printf("  - payloads of %d record(s) with a profile the verifier does not know\n", rep.ProfileStates.OutsideScope)
 	}
 	fmt.Println("  - records cut off after the last record, or a journal replaced as a whole: compare the last chain_hash with a copy kept outside the journal")
 	fmt.Println("  - the transferred files themselves: the journal holds no file manifest")

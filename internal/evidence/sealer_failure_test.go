@@ -35,7 +35,7 @@ func TestSealerSealsNothingAfterAJournalWriteFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Entries != 1 || !rep.OK {
+	if rep.Records != 1 || !rep.OK {
 		t.Fatalf("journal must still hold exactly the one record sealed before the failure: %+v", rep)
 	}
 }

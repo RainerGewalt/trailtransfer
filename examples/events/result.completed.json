@@ -2,7 +2,7 @@
   "schema": "trail.evidence/1",
   "producer": { "kind": "transfer-worker", "id": "worker-01", "version": "0.1.0" },
   "stream_id": "worker-01",
-  "seq": 7,
+  "seq": "7",
   "prev_hash": "sha256:…",
   "event_type": "transfer.job.result",
   "time": { "recorded_at": "2026-11-02T10:00:12.500Z", "source": "system" },

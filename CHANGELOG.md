@@ -7,6 +7,54 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Adopts format 0.2 of trail-evidence (#4). Read
+[`docs/MIGRATION.md`](docs/MIGRATION.md) before upgrading.
+
+### Changed
+
+- **Breaking:** new records carry `seq` as a decimal string (`"7"`). Journals
+  written by 0.1.0 to 0.2.0 are read, continued and verified, with the notice
+  `legacy_integer_seq`. Versions up to 0.2.0 cannot continue a journal that
+  holds a record of this release. **Warning:** going back to them can run a
+  job a second time. See
+  [Going back](docs/MIGRATION.md#going-back-to-v020-or-v010).
+- **Breaking:** `trailtransfer verify` now runs the Go reference verifier of
+  trail-evidence (v0.2.3). It reports a state per record (`valid`, `invalid`,
+  `unknown`, `outside_scope`) and three verdicts. Exit codes: 0 valid, 1
+  invalid, 2 usage error or unreadable journal, 3 incomplete (also a journal
+  without records, before: `EMPTY`, exit 1). A deleted record now makes the
+  journal incomplete instead of invalid.
+- More lenient than before, as the specification requires: a restart anchored
+  at genesis is accepted anywhere, and a journal may hold several streams.
+- The record JSON Schema matches the trail-evidence schema.
+
+### Added
+
+- `verify --strict` (the default, stated), `--allow-incomplete`,
+  `--require-known-profiles` and `--json`. `--pubkey` also accepts a
+  hexadecimal key.
+- A conformance test runs `verify` over every journal that trail-evidence
+  publishes, and a second test checks the sealer's hashes, record type and
+  signer against the official test vectors.
+
+### Fixed
+
+- A restart anchors on the last record of its own stream. Before, it took the
+  last line of the journal, so a `worker_id` that was changed and changed back
+  produced a journal that fails `verify`.
+- A sealer without a producer version writes `dev`; the specification rejects
+  an empty `producer.version`. The worker binary always set one.
+- `verify --pubkey ""` is a usage error instead of a check without a key.
+- With `--pubkey`, a record that repeats an earlier `chain_hash` fails, so a
+  copy of signed records cannot be appended; and `--allow-incomplete` does not
+  accept a record whose signature cannot be checked.
+- `verify` needs memory for every record of the journal (about 0.5 KB each);
+  before, only for the current one.
+- `verify --journal <path>` refuses further arguments. It ignored them, a
+  `--pubkey` after them included.
+- `verify` escapes control characters and shortens long values from the
+  journal before it prints them.
+
 ## [0.2.0] - 2026-12-05
 
 ### Added

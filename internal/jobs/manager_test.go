@@ -125,7 +125,7 @@ func TestHandleCompletesValidCopy(t *testing.T) {
 	if env["schema"] != evidence.Schema || env["event_type"] != "transfer.job.result" {
 		t.Fatalf("expected a trail.evidence/1 transfer.job.result record, got %v / %v", env["schema"], env["event_type"])
 	}
-	if env["seq"].(float64) != 0 || env["prev_hash"] != evidence.GenesisHash || env["chain_restart"] != true {
+	if env["seq"] != "0" || env["prev_hash"] != evidence.GenesisHash || env["chain_restart"] != true {
 		t.Fatalf("first record must be seq 0 off genesis with chain_restart: %+v", env)
 	}
 	if env["job_id"] != "job-001" || env["stream_id"] != "worker-01" {

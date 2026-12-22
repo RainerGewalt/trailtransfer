@@ -95,7 +95,7 @@ The result is not a flat object — it is a **Trail Evidence Record v1**
 into the worker's hash chain:
 
 ```
-{ schema, producer{kind,id,version}, stream_id, seq, prev_hash, event_type,
+{ schema, producer{kind,id,version}, stream_id, seq (decimal string), prev_hash, event_type,
   time{recorded_at,source}, actor{auth,id?}, policy{id,version,hash,kind},
   payload{…result…}, content_hash, chain_hash, job_id,
   chain_restart?, anchor_hash?, signature? }

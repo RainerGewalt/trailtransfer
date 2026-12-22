@@ -3,6 +3,7 @@ module github.com/RainerGewalt/trailtransfer
 go 1.26.4
 
 require (
+	github.com/RainerGewalt/trail-evidence/go v0.2.3
 	github.com/eclipse/paho.mqtt.golang v1.5.1
 	github.com/gowebpki/jcs v1.0.2
 	golang.org/x/net v0.63.0
