@@ -10,8 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	reference "github.com/RainerGewalt/trail-evidence/go/evidence"
 )
 
 // mutate decodes record i of the journal, lets fn change it, re-encodes it
@@ -42,8 +40,7 @@ func reseal(t *testing.T, path string, i int, fn func(r *Record)) {
 
 // verifyReader is Verify for records held in memory.
 func verifyReader(r io.Reader, pub ed25519.PublicKey) (VerifyReport, error) {
-	rep := VerifyReport{reference.VerifyStream(r, reference.Options{PublicKey: pub, RequireSignatures: pub != nil})}
-	return rep, rep.Err()
+	return verify(r, VerifyOptions{PublicKey: pub})
 }
 
 func codes(rep VerifyReport) string {

@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/RainerGewalt/trailtransfer/internal/evidence"
 )
@@ -144,4 +146,81 @@ func TestVerifyNamesAPreReleaseEnvelope(t *testing.T) {
 	if code != 1 || !strings.Contains(out, "pre-release TrailTransfer envelope") {
 		t.Fatalf("exit code %d, want 1 and the hint at the pre-release format:\n%s", code, out)
 	}
+}
+
+func TestVerifyShowsNoPreReleaseHintForARecordWithASchema(t *testing.T) {
+	path := unsignedJournal(t)
+	line := firstLine(t, path)
+	edited := strings.Replace(line, `{"schema":`, `{"schema_version":"1","schema":`, 1)
+	writeFile(t, path, edited+"\n")
+	out, code := runCLI(t, "verify", path)
+	if code != 1 || !strings.Contains(out, `unknown member "schema_version"`) || strings.Contains(out, "pre-release") {
+		t.Fatalf("exit code %d, want 1 and no hint at the pre-release format:\n%s", code, out)
+	}
+}
+
+// Records that name another schema are not checked. With a key they must not
+// pass, also not with --allow-incomplete.
+func TestVerifyWithAKeyRefusesRecordsItCannotCheck(t *testing.T) {
+	journal, key, _ := signedJournal(t)
+	foreign := `{"schema":"x/1","note":"not checked"}` + "\n"
+	for name, content := range map[string]string{
+		"appended":           readFile(t, journal) + foreign,
+		"replacing the file": foreign + foreign,
+	} {
+		path := filepath.Join(t.TempDir(), "journal.jsonl")
+		writeFile(t, path, content)
+		out, code := runCLI(t, "verify", path, "--pubkey", key, "--allow-incomplete")
+		if code != 3 || !strings.HasPrefix(out, "INCOMPLETE: ") || !strings.Contains(out, "is not accepted") {
+			t.Errorf("%s: exit code %d, want 3:\n%s", name, code, out)
+		}
+		// Without a key the flag keeps its meaning.
+		if out, code := runCLI(t, "verify", path, "--allow-incomplete"); code != 0 {
+			t.Errorf("%s without a key: exit code %d, want 0:\n%s", name, code, out)
+		}
+	}
+}
+
+func TestVerifyPrintsNoControlCharacterFromAJournal(t *testing.T) {
+	path := unsignedJournal(t)
+	line := firstLine(t, path)
+	evil := `"content_hash":"\u001b[2J\u001b[HOK: 5 record(s)\n\u009b31m` + strings.Repeat("x", 5000) + `",`
+	edited := regexp.MustCompile(`"content_hash":"[^"]*",`).ReplaceAllLiteralString(line, evil)
+	writeFile(t, path, edited+"\n")
+	out, code := runCLI(t, "verify", path)
+	if code != 1 || !strings.Contains(out, `\u001b[2J`) || !strings.Contains(out, "shortened") {
+		t.Fatalf("exit code %d, want 1 and the value escaped and shortened:\n%q", code, out)
+	}
+	for _, r := range out {
+		if r != '\n' && !unicode.IsGraphic(r) {
+			t.Fatalf("control character %U in the output:\n%q", r, out)
+		}
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, "OK") {
+			t.Fatalf("a line that looks like a verdict:\n%q", out)
+		}
+	}
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func firstLine(t *testing.T, path string) string {
+	t.Helper()
+	line, _, _ := strings.Cut(readFile(t, path), "\n")
+	return line
 }

@@ -20,6 +20,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/RainerGewalt/trailtransfer/internal/config"
 	"github.com/RainerGewalt/trailtransfer/internal/events"
@@ -386,7 +387,9 @@ func printReport(rep evidence.VerifyReport, withKey bool) {
 	}
 	preRelease := false
 	for _, f := range rep.Findings {
-		preRelease = preRelease || strings.Contains(f.Message, `unknown member "schema_version"`)
+		// The pre-release envelope has schema_version instead of schema.
+		preRelease = preRelease || strings.Contains(f.Message, `unknown member "schema_version"`) &&
+			strings.Contains(f.Message, `missing required member "schema"`)
 		switch {
 		case f.Class == evidence.CodeLegacyIntegerSeq:
 			// One per record of an older journal; summed up below.
@@ -404,6 +407,9 @@ func printReport(rep evidence.VerifyReport, withKey bool) {
 		fmt.Printf("  note: %d record(s) carry seq as a JSON number (%s), as TrailTransfer 0.2.0 and earlier wrote it; accepted during 0.x, see docs/MIGRATION.md\n",
 			n, evidence.CodeLegacyIntegerSeq)
 	}
+	if rep.UncheckedUnderKey {
+		fmt.Println("  note: with --pubkey, a record outside the scope of this verifier is not accepted: its signature cannot be checked")
+	}
 	if preRelease {
 		fmt.Println("  note: schema_version marks the pre-release TrailTransfer envelope, which is not a trail.evidence/1 record; see docs/MIGRATION.md")
 	}
@@ -415,7 +421,29 @@ func findingText(f evidence.Finding) string {
 	if f.Seq != nil {
 		seq = fmt.Sprintf(" (seq %d)", *f.Seq)
 	}
-	return fmt.Sprintf("record #%d%s: %s: %s", f.Index, seq, f.Class, f.Message)
+	return fmt.Sprintf("record #%d%s: %s: %s", f.Index, seq, f.Class, printable(f.Message))
+}
+
+// printable makes a message safe for a terminal. The journal is untrusted and
+// the messages quote its members as they are, so control characters could
+// clear the screen, and a very long value could wrap into what looks like
+// another line of the report. --json has the full message.
+func printable(s string) string {
+	const limit = 600
+	var b strings.Builder
+	n := 0
+	for _, r := range s {
+		if n++; n > limit {
+			b.WriteString("… (shortened, see --json)")
+			break
+		}
+		if unicode.IsGraphic(r) {
+			b.WriteRune(r)
+		} else {
+			fmt.Fprintf(&b, "\\u%04x", r)
+		}
+	}
+	return b.String()
 }
 
 // printNotChecked says what a verify run does not establish, as plainly as

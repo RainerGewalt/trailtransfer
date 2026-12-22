@@ -2,6 +2,7 @@ package evidence
 
 import (
 	"crypto/ed25519"
+	"io"
 	"os"
 	"strings"
 
@@ -41,7 +42,8 @@ type Finding = reference.Finding
 type VerifyOptions struct {
 	// PublicKey, when set, verifies every signature, and every record must
 	// carry one: a journal rewritten without signatures must not pass a check
-	// against the operator's key.
+	// against the operator's key. A record outside the scope of the verifier
+	// is not checked, so it is not accepted then, also with AllowIncomplete.
 	PublicKey ed25519.PublicKey
 	// AllowIncomplete accepts records in state unknown or outside_scope.
 	AllowIncomplete bool
@@ -52,7 +54,13 @@ type VerifyOptions struct {
 
 // VerifyReport is the report of the reference verifier. Its JSON form is the
 // one `trail-evidence verify --json` writes.
-type VerifyReport struct{ reference.Report }
+type VerifyReport struct {
+	reference.Report
+	// UncheckedUnderKey: a public key was given and the journal holds records
+	// outside the scope of the verifier, whose signature it cannot check.
+	// OK is false then.
+	UncheckedUnderKey bool
+}
 
 // Count returns the number of findings of the given class.
 func (r VerifyReport) Count(class string) int {
@@ -104,11 +112,21 @@ func VerifyWith(journalPath string, opts VerifyOptions) (VerifyReport, error) {
 		return VerifyReport{}, err
 	}
 	defer f.Close()
-	rep := VerifyReport{reference.VerifyStream(f, reference.Options{
+	return verify(f, opts)
+}
+
+func verify(r io.Reader, opts VerifyOptions) (VerifyReport, error) {
+	rep := VerifyReport{Report: reference.VerifyStream(r, reference.Options{
 		PublicKey:            opts.PublicKey,
 		RequireSignatures:    opts.PublicKey != nil,
 		AllowIncomplete:      opts.AllowIncomplete,
 		RequireKnownProfiles: opts.RequireKnownProfiles,
 	})}
+	// The one rule beyond the reference: the specification skips a record
+	// that names another schema, its signature too. Accepting it under a key
+	// would let such lines pass as part of a signed journal.
+	if rep.UncheckedUnderKey = opts.PublicKey != nil && rep.States.OutsideScope > 0; rep.UncheckedUnderKey {
+		rep.OK = false
+	}
 	return rep, rep.Err()
 }

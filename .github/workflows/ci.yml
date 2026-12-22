@@ -26,7 +26,8 @@ jobs:
           go-version: "1.26"
           cache: true
       # The journals of the reference repository, with their expected results,
-      # for the conformance test. The ref follows the module version in go.mod.
+      # for the conformance test. The ref follows the module version in go.mod:
+      # the module lives in go/, so its tags are go/vX.Y.Z.
       # With CI=true the test fails instead of skipping without the checkout.
       - name: trail-evidence version from go.mod
         id: trail-evidence
@@ -34,7 +35,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: RainerGewalt/trail-evidence
-          ref: ${{ steps.trail-evidence.outputs.version }}
+          ref: go/${{ steps.trail-evidence.outputs.version }}
           path: .trail-evidence
       - name: gofmt
         run: |

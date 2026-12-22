@@ -122,13 +122,12 @@ place. See [MQTT over TLS](../README.md#mqtt-over-tls) for the full settings.
 This release follows format 0.2 of trail-evidence.
 
 > [!WARNING]
-> **Going back to v0.1.0 or v0.2.0 can run a job a second time.** Those
-> versions cannot continue a journal of this release, and without it they no
-> longer know the `job_id`s in it. A command that arrives again is then
-> executed again, against the files as they are now: `copy` overwrites files
-> at the target that differ, `move` takes what is in the source now and
-> removes it there, `sync` deletes at the target what the source no longer
-> has. Read [Going back](#going-back-to-v010-or-v020) before you do.
+> **Going back to v0.2.0 or v0.1.0 can run a job a second time.** A command
+> that arrives again is then executed again, against the files as they are
+> now: `copy` overwrites files at the target that differ, `move` takes what is
+> in the source now and removes it there, `sync` deletes at the target what
+> the source no longer has. v0.1.0 does this after every restart, whatever
+> journal it has. Read [Going back](#going-back-to-v020-or-v010) before you do.
 
 **Journals.** Nothing has to be converted. The worker reads a journal written
 by v0.1.0 to v0.2.0 and continues it: old records keep `"seq":7`, new ones
@@ -137,7 +136,7 @@ carry `"seq":"8"`. `verify` accepts both and reports the old form as the notice
 cover `seq` as written. The format accepts the number during 0.x only; from
 1.0 on it is `schema_invalid`.
 
-### Going back to v0.1.0 or v0.2.0
+### Going back to v0.2.0 or v0.1.0
 
 **There is no way back on the same journal.** A worker of those versions does
 not start on a journal that holds a record of this release, wherever it stands
@@ -151,29 +150,30 @@ unreadable line: json: cannot unmarshal string into Go struct field .seq of type
 reports `schema_invalid`. So before upgrading, stop the worker and copy the
 journal.
 
-**Duplicate execution.** The duplicate check reads the journal. Which
-`job_id`s the old worker still refuses depends on what you give it:
+**Duplicate execution.** v0.2.0 reads the `job_id`s it must refuse from the
+journal. v0.1.0 keeps them in memory only and never reads them back.
 
-| Journal of the old worker | Refused as `duplicate_job_id` | Executed again |
+| Old worker and its journal | Refused as `duplicate_job_id` | Executed again |
 |---|---|---|
-| the copy from before the upgrade | jobs up to the copy | every job after it |
-| none (it starts a new one) | nothing | every job ever sent, also from before the upgrade |
+| v0.2.0 with the copy from before the upgrade | jobs up to the copy | every job after it |
+| v0.2.0 with none (it starts a new one) | nothing | every job ever sent, also from before the upgrade |
+| v0.1.0, with any journal | nothing from before its start | every job ever sent |
 
-Use the copy. Before you start the old worker, make sure that no publisher
-will resend a command with an affected `job_id` and that the broker holds none
-for the worker (retained or queued). If you cannot rule that out, do not go
-back.
+Prefer v0.2.0 with the copy. Before you start the old worker, make sure that
+no publisher will resend a command with an affected `job_id` and that the
+broker holds none for the worker (retained or queued). If you cannot rule that
+out, do not go back.
 
 **Steps:**
 
 1. Let the new worker publish everything first: it has, when `offset` in
-   `<journal>.outbox` equals the size of the journal in bytes. The old worker
+   `<journal>.outbox` equals the size of the journal in bytes. An old worker
    does not publish records of a journal that was moved away.
 2. Stop the worker and move the journal to another name. Keep it: it is the
    evidence for everything this release did. Do not edit or cut it.
 3. Put the copy from before the upgrade in its place.
-4. Start the old worker. It logs once that the outbox cursor does not fit the
-   journal.
+4. Start the old worker. v0.2.0 logs once that the outbox cursor does not fit
+   the journal.
 
 ### What else changes
 
@@ -185,6 +185,7 @@ these cases:
 
 | Journal | v0.2.0 and earlier | now |
 |---|---|---|
+| with `--pubkey`: a record that names another schema | `FAIL`, exit 1 | not accepted, exit 3, also with `--allow-incomplete` |
 | a record deleted | `FAIL` (`chain_break`, `seq_gap`), exit 1 | `INCOMPLETE` (`seq_gap`, one `unknown` record), exit 3 |
 | starts in the middle of a stream without a restart | `FAIL`, exit 1 | `INCOMPLETE`, exit 3; `--allow-incomplete` passes it |
 | no record | `EMPTY`, exit 1 | `INCOMPLETE`, exit 3 |

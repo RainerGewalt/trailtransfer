@@ -227,10 +227,13 @@ The verdict of the journal follows from the states:
 successor `unknown`, so accepting that by default would let the deletion pass.
 `--allow-incomplete` accepts it (`INCOMPLETE (allowed)`, exit code 0) for
 journals that are known to be incomplete, such as rotated logs; it never
-accepts an `invalid` record or an empty file. `--strict` states the default
+accepts an `invalid` record or an empty file, nor, with `--pubkey`, an
+`outside_scope` record, whose signature cannot be checked. `--strict` states
+the default
 and cannot be combined with it. `--require-known-profiles` also fails records
 with a payload profile the verifier does not know (TrailTransfer writes none).
-`--json` writes the report as `trail-evidence verify --json` does.
+`--json` writes the report as `trail-evidence verify --json` does. The printed
+report escapes control characters and shortens long values from the journal.
 
 The findings behind the states:
 
@@ -266,7 +269,9 @@ key. A record without one fails with `signature_invalid` and the message
 "record is not signed", a signature that does not verify with the message
 "signature does not verify with key …"; the summary line counts the verified
 signatures and the unsigned records. A journal rewritten without signatures
-therefore does not pass with the operator's key. A journal in which signing
+therefore does not pass with the operator's key. Here `verify` is stricter
+than the reference verifier, which needs `--require-signatures` for this and
+accepts records outside its scope with `--allow-incomplete`. A journal in which signing
 was switched on later fails with the key too, so start a new journal when you
 enable signing. Without `--pubkey`, unsigned journals verify as before and
 present signatures are not checked.
