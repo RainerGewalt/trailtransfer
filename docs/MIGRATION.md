@@ -128,10 +128,34 @@ carry `"seq":"8"`. `verify` accepts both and reports the old form as the notice
 cover `seq` as written. The format accepts the number during 0.x only; from
 1.0 on it is `schema_invalid`.
 
-**No way back on the same journal.** v0.2.0 and earlier cannot read the string
-form. A worker of those versions refuses to start on a journal that has a
-record of this release. Before upgrading, copy the journal if you may have to
-go back.
+**No way back on the same journal.** A worker of v0.1.0 or v0.2.0 does not
+start on a journal that holds a record of this release, wherever it stands in
+the file:
+
+```
+unreadable line: json: cannot unmarshal string into Go struct field .seq of type uint64
+```
+
+`trailtransfer verify` of v0.2.0 still reads such a journal; that of v0.1.0
+reports `schema_invalid`. Before upgrading, stop the worker and copy the
+journal.
+
+**Going back** to v0.1.0 or v0.2.0:
+
+1. Let the new worker publish everything first: it has, when `offset` in
+   `<journal>.outbox` equals the size of the journal in bytes. The old worker
+   does not publish records of a journal that was moved away.
+2. Stop the worker and move the journal to another name. Keep it: it is the
+   evidence for everything this release did. Do not edit or cut it.
+3. Put the copy from before the upgrade in its place, or nothing, so that the
+   old worker starts a new journal with a restart anchored at genesis.
+4. Start the old worker. It logs once that the outbox cursor does not fit the
+   journal.
+
+The old worker no longer knows the `job_id`s of the moved journal. **A command
+that arrives again with one of them is executed again**, not rejected as
+`duplicate_job_id`. Before going back, make sure that no publisher will resend
+those commands and that the broker holds none for the worker.
 
 **Subscribers** of result events and other readers of the journal see `seq` as
 a string now. Compare it as an integer, not as text.
@@ -152,3 +176,16 @@ these cases:
 The last two are more lenient than before. Neither gives a forger anything an
 unsigned journal did not already allow; where that matters, sign the records
 and verify with `--pubkey`.
+
+**A changed `worker_id`.** `stream_id` is the `worker_id`, and each stream is
+its own chain. v0.2.0 and earlier anchored a restart on the last line of the
+journal, even when that line belonged to another `worker_id`. This release
+anchors on the last record of its own stream, and starts a new stream at
+genesis. An existing journal is read as follows:
+
+- `worker_id` changed once (A, then B): `verify` reported `chain_break` before
+  and accepts it now.
+- changed and changed back (A, B, A): `verify` still reports `chain_break`, at
+  the first record after the return to A, whose `anchor_hash` is the hash of a
+  record of B. The finding stays, since records are never rewritten; records
+  sealed by this release continue A correctly.

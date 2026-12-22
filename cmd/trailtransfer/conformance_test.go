@@ -10,10 +10,19 @@ import (
 )
 
 // The conformance test runs `trailtransfer verify` over every journal that the
-// trail-evidence repository publishes with an expected result, and compares
-// verdict, exit code, record states and findings with that file. It reads a
-// checkout of trail-evidence: TRAIL_EVIDENCE_DIR, or a directory next to this
-// repository.
+// trail-evidence repository publishes and compares verdict, exit code, record
+// states and findings with the expected results there:
+//
+//   - testdata/streams/expected.json and examples/tampered/expected.json, case
+//     by case;
+//   - examples/*.jsonl, the correct journals, which must be valid.
+//
+// Exactly one case is allowed to differ: a public key without
+// require_signatures. trailtransfer always requires signatures under a key, so
+// it rejects the journal that the reference accepts in that mode.
+//
+// The test reads a checkout of trail-evidence: TRAIL_EVIDENCE_DIR, or a
+// directory next to this repository.
 
 type conformanceCase struct {
 	File                 string   `json:"file"`
@@ -53,6 +62,7 @@ func trailEvidenceDir(t *testing.T) string {
 
 func TestVerifyMatchesTheExpectedResultsOfTrailEvidence(t *testing.T) {
 	root := trailEvidenceDir(t)
+	var deviations []string
 	for _, set := range []string{filepath.Join("testdata", "streams"), filepath.Join("examples", "tampered")} {
 		dir := filepath.Join(root, set)
 		raw, err := os.ReadFile(filepath.Join(dir, "expected.json"))
@@ -68,6 +78,16 @@ func TestVerifyMatchesTheExpectedResultsOfTrailEvidence(t *testing.T) {
 		if len(expected.Cases) == 0 {
 			t.Fatalf("%s holds no case", dir)
 		}
+		// A journal without a case would be a journal nobody checks.
+		covered := map[string]bool{}
+		for _, c := range expected.Cases {
+			covered[c.File] = true
+		}
+		for _, journal := range journalsIn(t, dir) {
+			if !covered[filepath.Base(journal)] {
+				t.Errorf("%s: no expected result", journal)
+			}
+		}
 		for _, c := range expected.Cases {
 			args := []string{"verify", filepath.Join(dir, c.File), "--json"}
 			if c.PubKey != "" {
@@ -80,9 +100,9 @@ func TestVerifyMatchesTheExpectedResultsOfTrailEvidence(t *testing.T) {
 				args = append(args, "--require-known-profiles")
 			}
 			t.Run(set+"/"+strings.Join(args[1:], " "), func(t *testing.T) {
-				// The one deliberate difference: with a key, trailtransfer
-				// always requires signatures.
+				// The one deliberate difference, see above.
 				if c.PubKey != "" && !c.RequireSignatures && c.File == "signatures-stripped.jsonl" {
+					deviations = append(deviations, c.File)
 					out, code := runCLI(t, args...)
 					if code != 1 || !strings.Contains(out, "record is not signed") {
 						t.Fatalf("exit code %d, want 1 for unsigned records under a key:\n%s", code, out)
@@ -93,6 +113,25 @@ func TestVerifyMatchesTheExpectedResultsOfTrailEvidence(t *testing.T) {
 			})
 		}
 	}
+	if len(deviations) != 1 {
+		t.Errorf("expected exactly one deliberate deviation from the reference, got %v", deviations)
+	}
+	for _, journal := range journalsIn(t, filepath.Join(root, "examples")) {
+		t.Run("examples/"+filepath.Base(journal), func(t *testing.T) {
+			if out, code := runCLI(t, "verify", journal); code != 0 || !strings.HasPrefix(out, "OK: ") {
+				t.Fatalf("exit code %d, want 0 for a correct journal:\n%s", code, out)
+			}
+		})
+	}
+}
+
+func journalsIn(t *testing.T, dir string) []string {
+	t.Helper()
+	journals, err := filepath.Glob(filepath.Join(dir, "*.jsonl"))
+	if err != nil || len(journals) == 0 {
+		t.Fatalf("no journals in %s: %v", dir, err)
+	}
+	return journals
 }
 
 func checkCase(t *testing.T, c conformanceCase, args []string) {

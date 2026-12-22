@@ -38,9 +38,12 @@ inside `make first-use`: the step installs a pinned version (v0.2.3,
 journal must be `VALID`, an edited copy `INVALID`. The step is never
 skipped; if the verifier cannot be installed, the run fails.
 `cmd/trailtransfer/conformance_test.go` runs `trailtransfer verify` over every
-journal that trail-evidence publishes with an expected result. It needs a
-checkout next to this repository or in `TRAIL_EVIDENCE_DIR`, is skipped
-without one, and fails without one when `CI=true`.
+journal that trail-evidence publishes: each case of its two `expected.json`
+files, and the example journals, which must be valid.
+`internal/evidence/reference_vectors_test.go` checks the sealing side, which
+does not use the reference library, against `testdata/vectors.json`. Both need
+a checkout next to this repository or in `TRAIL_EVIDENCE_DIR`, are skipped
+without one, and fail without one when `CI=true`.
 
 **L4 Scenario.** Product behaviour on a real broker and a real rclone, with
 commands sent with `mosquitto_pub` and results read from the worker's topics

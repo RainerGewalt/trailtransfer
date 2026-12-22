@@ -61,8 +61,8 @@ type Sealer struct {
 }
 
 // NewSealer builds a sealer. If a journal path is set the journal is opened
-// (created if needed) and chain state is recovered from its last record that
-// carries a chain_hash.
+// (created if needed) and chain state is recovered from the last record of
+// this producer's stream.
 func NewSealer(opts Options) (*Sealer, error) {
 	if opts.ProducerID == "" {
 		return nil, errors.New("evidence: producer id is required")
@@ -112,10 +112,14 @@ func NewSealer(opts Options) (*Sealer, error) {
 	return s, nil
 }
 
-// recover reads the journal and takes the last record's seq and chain_hash as
-// the anchor for this process. A journal that cannot be read for any reason
-// other than absence is an error: sealing blindly on top of it would hide the
-// damage.
+// recover reads the journal and takes the seq and chain_hash of the last
+// record of this sealer's stream as the anchor for this process. A chain is
+// per stream_id (SPEC.md 4.2): a journal can hold records of an earlier
+// worker_id, and anchoring on one of them breaks this stream when it has
+// records further up. Without a record of its own the stream starts at
+// genesis. Every line has to be readable, whatever its stream: a journal that
+// cannot be read for any reason other than absence is an error, because
+// sealing blindly on top of it would hide the damage.
 func (s *Sealer) recover(path string) error {
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -136,6 +140,7 @@ func (s *Sealer) recover(path string) error {
 		// seq may be the decimal string of format 0.2 or the JSON number
 		// that TrailTransfer 0.2.0 and earlier wrote.
 		var tail struct {
+			StreamID  string      `json:"stream_id"`
 			Seq       optionalSeq `json:"seq"`
 			ChainHash string      `json:"chain_hash"`
 		}
@@ -144,6 +149,9 @@ func (s *Sealer) recover(path string) error {
 		}
 		if tail.ChainHash == "" {
 			return fmt.Errorf("evidence journal %q: line without chain_hash", path)
+		}
+		if tail.StreamID != s.producer.ID {
+			continue
 		}
 		if last := uint64(tail.Seq); last == MaxSeq {
 			s.nextSeq = last

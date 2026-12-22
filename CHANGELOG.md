@@ -32,10 +32,14 @@ Adopts format 0.2 of trail-evidence (#4). Read
   `--require-known-profiles` and `--json`. `--pubkey` also accepts a
   hexadecimal key.
 - A conformance test runs `verify` over every journal that trail-evidence
-  publishes with an expected result.
+  publishes, and a second test checks the sealer's hashes, record type and
+  signer against the official test vectors.
 
 ### Fixed
 
+- A restart anchors on the last record of its own stream. Before, it took the
+  last line of the journal, so a `worker_id` that was changed and changed back
+  produced a journal that fails `verify`.
 - A sealer without a producer version writes `dev`; the specification rejects
   an empty `producer.version`. The worker binary always set one.
 - `verify --pubkey ""` is a usage error instead of a check without a key.
